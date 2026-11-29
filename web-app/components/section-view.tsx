@@ -256,6 +256,14 @@ export function SectionView({
       tags={database.tags}
       currentUserId={currentUserId}
       priorityColor={priorityColor}
+      showEnvIndicator={
+        (() => {
+          const u = database.users?.find((x) => x.id === currentUserId);
+          const v =
+            (u as any)?.showEnvIndicator ?? (u as any)?.show_env_indicator;
+          return v !== false;
+        })()
+      }
       showCompleted={database.settings?.showCompletedTasks ?? true}
       scheduledFirst={scheduledFirst}
       completedAccordionKey={

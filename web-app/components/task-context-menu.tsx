@@ -19,6 +19,7 @@ import {
   Trash2,
   Search,
   ChevronRight,
+  Rocket,
 } from "lucide-react";
 import { UserAvatar } from "@/components/user-avatar";
 import { filterAvailableMembers } from "@/components/existing-member-picker";
@@ -368,6 +369,25 @@ export function TaskContextMenu({
           )}
           <span>{isCompleted ? "Reopen task" : "Complete task"}</span>
         </button>
+        {onUpdate &&
+        isCompleted &&
+        (((task as any).completed_env ?? task.completedEnv) ?? "staging") !==
+          "production" ? (
+          <button
+            type="button"
+            className={item}
+            onClick={() => {
+              onUpdate(task.id, {
+                completedEnv: "production",
+                completed_env: "production",
+              } as any);
+              onClose();
+            }}
+          >
+            <Rocket className={iconCls} />
+            <span>Promote to Production</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className={item}

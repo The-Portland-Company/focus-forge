@@ -323,6 +323,12 @@ export const PLANNING_MCP_TOOLS: McpTool[] = [
         priority: { type: "number" },
         assignedTo: { type: "string", description: "User id to assign the task to (see list_members)." },
         completed: { type: "boolean" },
+        completionEnv: {
+          type: "string",
+          enum: ["staging", "production"],
+          description:
+            "Completion environment. Defaults to 'staging' on first completion; set 'production' to promote.",
+        },
       },
       required: ["taskId"],
       additionalProperties: false,
@@ -360,6 +366,19 @@ export const PLANNING_MCP_TOOLS: McpTool[] = [
       if (typeof args?.completed === "boolean") {
         updates.completed = args.completed
         updates.completed_at = args.completed ? new Date().toISOString() : null
+        // Only pass an explicit env when the caller gave one. Otherwise leave
+        // completed_env unset so the adapter defaults Staging ONLY on a real
+        // not-done -> done transition and clears it on uncomplete. This avoids
+        // demoting an already-Production task when completion is re-asserted.
+        if (
+          args.completed &&
+          (args?.completionEnv === "staging" || args?.completionEnv === "production")
+        ) {
+          updates.completed_env = args.completionEnv
+        }
+      } else if (args?.completionEnv === "staging" || args?.completionEnv === "production") {
+        // Promote/relabel an already-completed task without toggling completion.
+        updates.completed_env = args.completionEnv
       }
       if (Object.keys(updates).length === 0) return errorResult("no_fields_to_update");
 
@@ -427,6 +446,39 @@ export const PLANNING_MCP_TOOLS: McpTool[] = [
         status,
         completed: status === "done",
         completed_at: status === "done" ? new Date().toISOString() : null,
+        // Intentionally omit completed_env: the adapter defaults it to Staging
+        // ONLY on a real not-done -> done transition and clears it on uncomplete,
+        // so re-asserting "done" on an already-Production task never demotes it.
+        // Production is reached via promote_task.
+      });
+      return toResult(task);
+    },
+  },
+  {
+    name: "promote_task",
+    title: "Promote task to Production",
+    description:
+      "Promote a completed task from Staging to Production (the green completion indicator). The task must already be completed.",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: { type: "string" } },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    requiredScopes: ["write"],
+    handler: async (args, ctx) => {
+      const taskId = String(args?.taskId ?? "");
+      if (!taskId) return errorResult("taskId is required");
+      const projectId = await projectIdForTask(taskId);
+      if (!projectId) return errorResult("task_not_found");
+      try {
+        await assertProjectAccess(ctx.userId, projectId);
+      } catch {
+        return errorResult("project_not_found_or_not_accessible");
+      }
+      const adapter = await getMobileAdapterForUser(ctx.userId);
+      const task = await adapter.updateTask(taskId, {
+        completed_env: "production",
       });
       return toResult(task);
     },

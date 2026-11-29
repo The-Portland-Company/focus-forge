@@ -17,6 +17,8 @@ CREATE TABLE profiles (
   profile_memoji TEXT,
   animations_enabled BOOLEAN DEFAULT true,
   dock_badge_enabled BOOLEAN NOT NULL DEFAULT true,
+  -- Global toggle for the staging/production completion indicator (default shown).
+  show_env_indicator BOOLEAN NOT NULL DEFAULT true,
   -- Independent, per-user AI model waterfall chains (quality-first ordering).
   -- { estimator: string[], assistant: string[] } of known model ids.
   ai_model_chains JSONB NOT NULL DEFAULT '{"estimator":["claude-opus-4-8","gpt-4.1","claude-sonnet-4-6","grok-3"],"assistant":["claude-opus-4-8","gpt-4.1","claude-sonnet-4-6","grok-3"]}'::jsonb,
@@ -59,6 +61,9 @@ CREATE TABLE projects (
   deadline TIMESTAMPTZ,
   order_index INTEGER DEFAULT 0,
   todoist_id TEXT,
+  -- Per-project override for the staging/production completion indicator.
+  -- NULL = inherit the user's global profiles.show_env_indicator.
+  show_env_indicator BOOLEAN,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -77,6 +82,8 @@ CREATE TABLE tasks (
   assigned_to UUID REFERENCES profiles(id),
   completed BOOLEAN DEFAULT false,
   completed_at TIMESTAMPTZ,
+  -- NULL when not completed; 'staging' on first completion; 'production' once promoted.
+  completed_env TEXT CHECK (completed_env IN ('staging', 'production')),
   todoist_id TEXT,
   recurring_pattern TEXT,
   parent_id UUID REFERENCES tasks(id) ON DELETE CASCADE,

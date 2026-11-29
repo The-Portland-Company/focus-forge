@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState, useEffect } from "react";
 import { Task, Project, User } from "@/lib/types";
 import { ProjectQuickPicker } from "@/components/project-quick-picker";
 import { TaskContextMenu } from "@/components/task-context-menu";
+import { Tooltip } from "@/components/tooltip";
 import {
   Circle,
   CheckCircle2,
@@ -72,6 +73,9 @@ interface TaskListProps {
   currentUserId?: string; // For hiding "me" avatar
   priorityColor?: string; // User's custom priority color (defaults to green)
   showCompleted?: boolean;
+  // Global "show staging/production completion indicator" setting (default on).
+  // A per-project override (project.showEnvIndicator) wins when not null.
+  showEnvIndicator?: boolean;
   // Project pages: tasks with BOTH a due date and a due time sort first,
   // chronologically; all other tasks keep their manual drag order after them.
   scheduledFirst?: boolean;
@@ -226,6 +230,7 @@ export function TaskList({
   currentUserId,
   priorityColor,
   showCompleted = false,
+  showEnvIndicator = true,
   scheduledFirst = false,
   completedAccordionKey,
   revealActionsOnHover = false,
@@ -660,6 +665,18 @@ export function TaskList({
           [],
         );
     const isCompleted = task.completed || isOptimisticCompleted;
+    // Staging/production completion indicator. The per-project override wins
+    // when set; otherwise fall back to the user's global setting.
+    const envProjectId = (task as any).project_id || task.projectId;
+    const envProject = projects?.find((p) => p.id === envProjectId);
+    const projectEnvOverride =
+      envProject?.showEnvIndicator ??
+      (envProject as any)?.show_env_indicator ??
+      null;
+    const effectiveShowEnvIndicator =
+      projectEnvOverride != null ? projectEnvOverride : showEnvIndicator;
+    const completedEnv: "staging" | "production" | null =
+      ((task as any).completed_env ?? task.completedEnv ?? null) || null;
     const dueDate = (task as any).due_date || task.dueDate;
     const dueDateOnly = dueDate
       ? dueDate.includes("T")
@@ -971,6 +988,32 @@ export function TaskList({
             <Circle className="w-5 h-5" />
           )}
         </button>
+
+        {/* Staging/production completion indicator — a small colored dot that is
+            hidden by default and revealed on row hover. Orange = completed on
+            Staging (not yet in Production); green = completed on Production. */}
+        {isCompleted && effectiveShowEnvIndicator && completedEnv ? (
+          <span className="flex-shrink-0 opacity-0 transition-opacity group-hover:opacity-100">
+            <Tooltip
+              content={
+                completedEnv === "production"
+                  ? "Completed on Production"
+                  : "Completed on Staging — not yet in Production"
+              }
+              side="top"
+              className="flex items-center"
+            >
+              <span
+                aria-hidden="true"
+                className={`block h-2 w-2 rounded-full ${
+                  completedEnv === "production"
+                    ? "bg-green-500"
+                    : "bg-orange-400"
+                }`}
+              />
+            </Tooltip>
+          </span>
+        ) : null}
 
         {projects &&
           (() => {
