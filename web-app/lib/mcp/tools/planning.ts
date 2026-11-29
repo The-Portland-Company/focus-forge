@@ -366,13 +366,16 @@ export const PLANNING_MCP_TOOLS: McpTool[] = [
       if (typeof args?.completed === "boolean") {
         updates.completed = args.completed
         updates.completed_at = args.completed ? new Date().toISOString() : null
-        // Default a fresh completion to Staging unless an explicit env is given;
-        // clear it when uncompleting. (The adapter also enforces this.)
-        updates.completed_env = args.completed
-          ? (args?.completionEnv === "staging" || args?.completionEnv === "production"
-              ? args.completionEnv
-              : "staging")
-          : null
+        // Only pass an explicit env when the caller gave one. Otherwise leave
+        // completed_env unset so the adapter defaults Staging ONLY on a real
+        // not-done -> done transition and clears it on uncomplete. This avoids
+        // demoting an already-Production task when completion is re-asserted.
+        if (
+          args.completed &&
+          (args?.completionEnv === "staging" || args?.completionEnv === "production")
+        ) {
+          updates.completed_env = args.completionEnv
+        }
       } else if (args?.completionEnv === "staging" || args?.completionEnv === "production") {
         // Promote/relabel an already-completed task without toggling completion.
         updates.completed_env = args.completionEnv
@@ -443,9 +446,10 @@ export const PLANNING_MCP_TOOLS: McpTool[] = [
         status,
         completed: status === "done",
         completed_at: status === "done" ? new Date().toISOString() : null,
-        // First completion lands on Staging (orange); uncompleting clears it.
-        // A separate promote_task call moves it to Production.
-        completed_env: status === "done" ? "staging" : null,
+        // Intentionally omit completed_env: the adapter defaults it to Staging
+        // ONLY on a real not-done -> done transition and clears it on uncomplete,
+        // so re-asserting "done" on an already-Production task never demotes it.
+        // Production is reached via promote_task.
       });
       return toResult(task);
     },
