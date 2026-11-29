@@ -129,6 +129,9 @@ export default function SettingsPage() {
   const [dockBadgeEnabled, setDockBadgeEnabled] = useState<boolean | null>(
     null,
   );
+  const [showEnvIndicator, setShowEnvIndicator] = useState<boolean | null>(
+    null,
+  );
   const [dateFormat, setDateFormat] = useState<string>(DEFAULT_DATE_FORMAT);
   const [emailInboxIntroDismissed, setEmailInboxIntroDismissed] = useState<
     boolean | null
@@ -790,6 +793,8 @@ export default function SettingsPage() {
         "linear-gradient(135deg, #667eea 0%, #764ba2 100%)";
       const userAnimations = profile.animations_enabled !== false;
       const userDockBadge = (profile as any).dock_badge_enabled !== false;
+      const userShowEnvIndicator =
+        (profile as any).show_env_indicator !== false;
       const userInboxIntroDismissed =
         (profile as any).email_inbox_intro_dismissed === true;
       const userTheme = readStoredThemePreference(
@@ -811,6 +816,7 @@ export default function SettingsPage() {
       setProfileColor(userColor);
       setAnimationsEnabled(userAnimations);
       setDockBadgeEnabled(userDockBadge);
+      setShowEnvIndicator(userShowEnvIndicator);
       setDateFormat((profile as any).date_format || DEFAULT_DATE_FORMAT);
       setEmailInboxIntroDismissed(userInboxIntroDismissed);
       const chains = (profile as any).ai_model_chains || {};
@@ -838,6 +844,7 @@ export default function SettingsPage() {
     priorityColor?: string;
     animationsEnabled?: boolean;
     dockBadgeEnabled?: boolean;
+    showEnvIndicator?: boolean;
     dateFormat?: string;
     emailInboxIntroDismissed?: boolean;
     emailDeleteUndoSeconds?: number;
@@ -879,6 +886,9 @@ export default function SettingsPage() {
         }
         if (updates.dockBadgeEnabled !== undefined) {
           profileUpdates.dock_badge_enabled = updates.dockBadgeEnabled;
+        }
+        if (updates.showEnvIndicator !== undefined) {
+          profileUpdates.show_env_indicator = updates.showEnvIndicator;
         }
         if (updates.dateFormat !== undefined) {
           profileUpdates.date_format = updates.dateFormat;
@@ -1887,6 +1897,34 @@ export default function SettingsPage() {
                     <p className="text-white">Show Dock badge</p>
                     <p className="text-sm text-zinc-400">
                       Show unread/badge count on the app icon
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              {/* Staging/production completion indicator */}
+              <div className="bg-zinc-900 rounded-lg p-6 border border-zinc-800">
+                <h3 className="text-lg font-medium mb-4">
+                  Completion indicator
+                </h3>
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showEnvIndicator ?? true}
+                    onChange={async (e) => {
+                      const enabled = e.target.checked;
+                      setShowEnvIndicator(enabled);
+                      await handleAutoSave({ showEnvIndicator: enabled });
+                    }}
+                    className="w-5 h-5 rounded border-zinc-600 bg-zinc-800 text-theme-primary focus:ring-2 focus:ring-theme-primary focus:ring-offset-0 focus:ring-offset-zinc-900"
+                  />
+                  <div>
+                    <p className="text-white">
+                      Show staging/production completion indicator
+                    </p>
+                    <p className="text-sm text-zinc-400">
+                      Default on. Shows a colored dot on completed tasks (orange =
+                      Staging, green = Production) on hover.
                     </p>
                   </div>
                 </label>

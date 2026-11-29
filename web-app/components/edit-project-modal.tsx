@@ -111,6 +111,11 @@ export function EditProjectModal({
   const [endDate, setEndDate] = useState("")
   const [goal, setGoal] = useState("")
   const [mission, setMission] = useState("")
+  // Tri-state per-project override for the staging/production completion
+  // indicator: "inherit" (null) uses the user's global setting; "on"/"off" force it.
+  const [envIndicatorMode, setEnvIndicatorMode] = useState<
+    "inherit" | "on" | "off"
+  >("inherit")
   const [projectUserIds, setProjectUserIds] = useState<string[]>([])
   const [showInviteUser, setShowInviteUser] = useState(false)
   const [showAddUser, setShowAddUser] = useState(false)
@@ -148,6 +153,11 @@ export function EditProjectModal({
     setEndDate(projectEnd ? String(projectEnd).split("T")[0] : "")
     setGoal(project.goal || (project as any).goal || "")
     setMission((project as any).mission || "")
+    const envOverride =
+      project.showEnvIndicator ?? (project as any).show_env_indicator ?? null
+    setEnvIndicatorMode(
+      envOverride == null ? "inherit" : envOverride ? "on" : "off",
+    )
     setProjectUserIds(
       Array.from(new Set([...(project.memberIds || []), ...(project.ownerId ? [project.ownerId] : [])])),
     )
@@ -215,6 +225,10 @@ export function EditProjectModal({
         endDate: endDate || undefined,
         goal: goal.trim() || undefined,
         mission: mission.trim() || undefined,
+        showEnvIndicator:
+          envIndicatorMode === "inherit"
+            ? null
+            : envIndicatorMode === "on",
       })
       onClose()
     } finally {
@@ -496,6 +510,26 @@ export function EditProjectModal({
                   placeholder="What is the goal of this project?"
                   className="bg-zinc-800 border-zinc-700"
                 />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="project-env-indicator">
+                  Show staging/production indicator
+                </Label>
+                <select
+                  id="project-env-indicator"
+                  value={envIndicatorMode}
+                  onChange={(e) =>
+                    setEnvIndicatorMode(
+                      e.target.value as "inherit" | "on" | "off",
+                    )
+                  }
+                  className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-theme-primary"
+                >
+                  <option value="inherit">Use global setting</option>
+                  <option value="on">Always show</option>
+                  <option value="off">Always hide</option>
+                </select>
               </div>
 
               <div className="space-y-2">

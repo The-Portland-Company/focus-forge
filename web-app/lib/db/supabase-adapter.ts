@@ -45,6 +45,8 @@ type ProjectInput = {
   mission?: string | null;
   isFavorite?: boolean;
   is_favorite?: boolean;
+  showEnvIndicator?: boolean | null;
+  show_env_indicator?: boolean | null;
   organizationId?: string;
   organization_id?: string;
   /** Full desired set of owning orgs (primary implied). Handled by the API layer, never written to projects. */
@@ -585,6 +587,10 @@ export class SupabaseAdapter implements DatabaseAdapter {
     if (input.isFavorite !== undefined) payload.is_favorite = input.isFavorite;
     if (input.is_favorite !== undefined)
       payload.is_favorite = input.is_favorite;
+    if (input.showEnvIndicator !== undefined)
+      payload.show_env_indicator = input.showEnvIndicator;
+    if (input.show_env_indicator !== undefined)
+      payload.show_env_indicator = input.show_env_indicator;
     if (input.organizationId !== undefined)
       payload.organization_id = input.organizationId;
     if (input.organization_id !== undefined)
@@ -677,6 +683,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       locked: project.locked ?? false,
       lockSource: project.lock_source ?? null,
       isFavorite: project.is_favorite ?? false,
+      showEnvIndicator: project.show_env_indicator ?? null,
       devnotesMeta: project.devnotes_meta ?? null,
       startDate: project.start_date ?? undefined,
       endDate: project.end_date ?? undefined,
@@ -1065,7 +1072,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       let query = supabase
         .from("tasks")
         .select(
-          "id,name,type,description,priority,completed,completed_at,due_date,due_time,project_id,section_id,goal_id,parent_id,assigned_to,created_by,agent_name,agent_model,llm_provider,llm_model,llm_effort,created_at,updated_at,deleted_at,todoist_id,recurring_pattern,time_estimate,devnotes_meta,requires_hitl,todoist_order,is_supply,supply_quantity,supply_price,supply_vendor,supply_make,supply_model,supply_type,depends_on,source,source_url",
+          "id,name,type,description,priority,completed,completed_at,completed_env,due_date,due_time,project_id,section_id,goal_id,parent_id,assigned_to,created_by,agent_name,agent_model,llm_provider,llm_model,llm_effort,created_at,updated_at,deleted_at,todoist_id,recurring_pattern,time_estimate,devnotes_meta,requires_hitl,todoist_order,is_supply,supply_quantity,supply_price,supply_vendor,supply_make,supply_model,supply_type,depends_on,source,source_url",
         )
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
@@ -1176,6 +1183,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
         llmModel: task.llm_model ?? null,
         llmEffort: task.llm_effort ?? null,
         completedAt: task.completed_at,
+        completedEnv: task.completed_env ?? null,
         createdAt: task.created_at,
         updatedAt: task.updated_at,
         todoistId: task.todoist_id,
@@ -1277,6 +1285,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       llmModel: data.llm_model ?? null,
       llmEffort: data.llm_effort ?? null,
       completedAt: data.completed_at,
+      completedEnv: data.completed_env ?? null,
       createdAt: data.created_at,
       updatedAt: data.updated_at,
       todoistId: data.todoist_id,
@@ -1362,6 +1371,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       "llm_effort",
       "completed",
       "completed_at",
+      "completed_env",
       "todoist_id",
       "recurring_pattern",
       "is_recurring",
@@ -1420,6 +1430,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       llmEffort: "llm_effort",
       createdBy: "created_by",
       completedAt: "completed_at",
+      completedEnv: "completed_env",
       createdAt: "created_at",
       updatedAt: "updated_at",
       todoistId: "todoist_id",
@@ -1583,6 +1594,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       "llm_effort",
       "completed",
       "completed_at",
+      "completed_env",
       "todoist_id",
       "recurring_pattern",
       "is_recurring",
@@ -1635,6 +1647,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       llmModel: "llm_model",
       llmEffort: "llm_effort",
       completedAt: "completed_at",
+      completedEnv: "completed_env",
       createdAt: "created_at",
       updatedAt: "updated_at",
       todoistId: "todoist_id",
@@ -1696,6 +1709,19 @@ export class SupabaseAdapter implements DatabaseAdapter {
         .maybeSingle();
       priorRow = prior || null;
       justCompleted = prior ? prior.completed !== true : false;
+    }
+
+    // completed_env two-step semantics. An explicit value (e.g. a promote to
+    // 'production') is always honored. Otherwise: first completion defaults to
+    // 'staging'; uncompleting clears it.
+    if (taskData.completed === false) {
+      taskData.completed_env = null;
+    } else if (
+      taskData.completed === true &&
+      taskData.completed_env === undefined &&
+      justCompleted
+    ) {
+      taskData.completed_env = "staging";
     }
 
     // Update the task
@@ -1868,6 +1894,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       dateFormat: data.date_format || undefined,
       animationsEnabled: data.animations_enabled,
       dockBadgeEnabled: data.dock_badge_enabled,
+      showEnvIndicator: data.show_env_indicator,
       aiModelChains: data.ai_model_chains,
       priorityColor: data.priority_color,
       emailDeleteUndoSeconds: data.email_delete_undo_seconds,
@@ -1899,6 +1926,8 @@ export class SupabaseAdapter implements DatabaseAdapter {
       supabaseUpdates.animations_enabled = updates.animationsEnabled;
     if (updates.dockBadgeEnabled !== undefined)
       supabaseUpdates.dock_badge_enabled = updates.dockBadgeEnabled;
+    if (updates.showEnvIndicator !== undefined)
+      supabaseUpdates.show_env_indicator = updates.showEnvIndicator;
     if (updates.aiModelChains !== undefined)
       supabaseUpdates.ai_model_chains = updates.aiModelChains;
     if (updates.priorityColor !== undefined)
@@ -1929,6 +1958,7 @@ export class SupabaseAdapter implements DatabaseAdapter {
       profileMemoji: data.profile_memoji,
       animationsEnabled: data.animations_enabled,
       dockBadgeEnabled: data.dock_badge_enabled,
+      showEnvIndicator: data.show_env_indicator,
       aiModelChains: data.ai_model_chains,
       priorityColor: data.priority_color,
       emailDeleteUndoSeconds: data.email_delete_undo_seconds,

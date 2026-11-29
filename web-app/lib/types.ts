@@ -74,6 +74,11 @@ export interface Project {
   ownerId?: string; // User who owns this project
   memberIds?: string[];
   isFavorite: boolean;
+  /**
+   * Per-project override for the staging/production completion indicator.
+   * null/undefined = inherit the user's global setting.
+   */
+  showEnvIndicator?: boolean | null;
   archived?: boolean;
   budget?: number;
   deadline?: string;
@@ -127,6 +132,12 @@ export interface Task {
   tagBadges?: Tag[];
   completed: boolean;
   completedAt?: string;
+  /**
+   * Which environment a completed task was finished in. null/undefined when not
+   * completed. 'staging' (orange) on first completion; 'production' (green) once
+   * promoted. Historical completed tasks are backfilled to 'production'.
+   */
+  completedEnv?: "staging" | "production" | null;
   createdAt: string;
   updatedAt: string;
   todoistId?: string;
@@ -699,5 +710,6 @@ export interface Database {
   timeBlockTasks: TimeBlockTask[];
   settings: {
     showCompletedTasks: boolean;
+    showEnvIndicator?: boolean;
   };
 }
