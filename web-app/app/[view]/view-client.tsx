@@ -4642,6 +4642,16 @@ export default function ViewPage({
   };
 
   const userPriorityColor = getCurrentUserPriorityColor();
+  // Global "show staging/production completion indicator" setting (default on).
+  // Sourced from the current user row; per-project overrides are applied inside
+  // TaskList against each task's project.
+  const userShowEnvIndicator = (() => {
+    if (!database?.users || !currentUserId) return true;
+    const u = database.users.find((x) => x.id === currentUserId);
+    const v =
+      (u as any)?.showEnvIndicator ?? (u as any)?.show_env_indicator;
+    return v !== false;
+  })();
   const isEmailTask = (task: Task) => (task.type as string) === "email";
 
   const filterTasks = (tasks: Task[]) => {
@@ -5023,6 +5033,7 @@ export default function ViewPage({
         tags: database.tags,
         currentUserId,
         priorityColor: userPriorityColor,
+        showEnvIndicator: userShowEnvIndicator,
         showCompleted: database.settings?.showCompletedTasks ?? true,
         completedAccordionKey: accordionKey,
         revealActionsOnHover: true,
@@ -5945,6 +5956,7 @@ export default function ViewPage({
                     tags={database.tags}
                     currentUserId={currentUserId}
                     priorityColor={userPriorityColor}
+                    showEnvIndicator={userShowEnvIndicator}
                     showCompleted={
                       database.settings?.showCompletedTasks ?? true
                     }
@@ -7651,6 +7663,7 @@ export default function ViewPage({
                                   tags={database.tags}
                                   currentUserId={currentUserId}
                                   priorityColor={userPriorityColor}
+                    showEnvIndicator={userShowEnvIndicator}
                                   showCompleted={
                                     database.settings?.showCompletedTasks ??
                                     true
@@ -7823,6 +7836,7 @@ export default function ViewPage({
                               tags={database.tags}
                               currentUserId={currentUserId}
                               priorityColor={userPriorityColor}
+                    showEnvIndicator={userShowEnvIndicator}
                               showCompleted={
                                 database.settings?.showCompletedTasks ?? true
                               }

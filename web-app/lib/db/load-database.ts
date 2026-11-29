@@ -362,6 +362,7 @@ export async function loadDatabaseForUser(
       profileMemoji: null,
       animationsEnabled: true,
       dockBadgeEnabled: true,
+      showEnvIndicator: true,
       aiModelChains: defaultModelChains(),
       priorityColor: null,
       emailDeleteUndoSeconds: 60,
@@ -481,6 +482,7 @@ export async function loadDatabaseForUser(
           dateFormat: profile.date_format || undefined,
           animationsEnabled: profile.animations_enabled ?? true,
           dockBadgeEnabled: profile.dock_badge_enabled ?? true,
+          showEnvIndicator: (profile as any).show_env_indicator ?? true,
           aiModelChains:
             (profile as any).ai_model_chains ?? defaultModelChains(),
           priorityColor: profile.priority_color || null,
