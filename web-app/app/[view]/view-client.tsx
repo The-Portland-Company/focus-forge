@@ -167,7 +167,12 @@ import {
 // when the tab is visible (user is actively waiting on mail) and back off when
 // hidden to avoid needless round-trips and provider pressure.
 const EMAIL_BACKGROUND_SYNC_INTERVAL_VISIBLE_MS = 60 * 1000;
-const EMAIL_BACKGROUND_SYNC_INTERVAL_HIDDEN_MS = 60 * 1000;
+// Hidden tabs used to poll at the same 60s cadence as visible ones, doubling
+// Disk IO for parked windows. 10 minutes is enough as a safety net behind
+// the IMAP IDLE worker + realtime.
+const EMAIL_BACKGROUND_SYNC_INTERVAL_HIDDEN_MS = 10 * 60 * 1000;
+// Coalesce task-realtime and email-sync /api/database refetches.
+const DATABASE_REFETCH_MIN_INTERVAL_MS = 60 * 1000;
 const PROJECT_SECTION_LAYOUT_STORAGE_KEY = "focus-forge:project-section-layout";
 
 // Whether the project view should hydrate its header (name + color) from the
@@ -667,6 +672,12 @@ export default function ViewPage({
   // adding it to the callback's dependency array.
   const databaseStateRef = useRef<Database | null>(null);
   databaseStateRef.current = databaseState;
+  const lastDatabaseRefetchAtRef = useRef(0);
+  const databaseRefetchTimerRef = useRef<number | undefined>(undefined);
+  const pendingDatabaseRefetchOptionsRef = useRef<{
+    includeInboxItems?: boolean;
+    includeEmailData?: boolean;
+  } | null>(null);
 
   // Late cache hydration: on a hard refresh the auth user resolves a beat
   // after first render, so the synchronous initializer above read the cache
@@ -1196,6 +1207,10 @@ export default function ViewPage({
       if (undoHideTimerRef.current) clearTimeout(undoHideTimerRef.current);
       if (freshHighlightTimerRef.current)
         clearTimeout(freshHighlightTimerRef.current);
+      if (databaseRefetchTimerRef.current !== undefined) {
+        window.clearTimeout(databaseRefetchTimerRef.current);
+        databaseRefetchTimerRef.current = undefined;
+      }
     };
   }, []);
 
@@ -1212,6 +1227,7 @@ export default function ViewPage({
           ? 12_000
           : 20_000;
       const timeoutId = window.setTimeout(() => controller.abort(), abortMs);
+      lastDatabaseRefetchAtRef.current = Date.now();
       // Show the inline header refresh spinners only when we already have data
       // on screen (i.e. this is a background refresh, not the first load).
       const isBackgroundRefresh = databaseStateRef.current !== null;
@@ -1366,6 +1382,44 @@ export default function ViewPage({
     [router, user?.id, view],
   );
 
+  const scheduleDatabaseRefetch = useCallback(
+    (options?: { includeEmailData?: boolean; includeInboxItems?: boolean }) => {
+      const prev = pendingDatabaseRefetchOptionsRef.current;
+      const mergeFlag = (left?: boolean, right?: boolean) => {
+        if (left === true || right === true) return true;
+        if (left === false || right === false) return false;
+        return undefined;
+      };
+      pendingDatabaseRefetchOptionsRef.current = {
+        includeInboxItems: mergeFlag(
+          prev?.includeInboxItems,
+          options?.includeInboxItems,
+        ),
+        includeEmailData: mergeFlag(
+          prev?.includeEmailData,
+          options?.includeEmailData,
+        ),
+      };
+
+      if (databaseRefetchTimerRef.current !== undefined) {
+        return;
+      }
+
+      const wait = Math.max(
+        0,
+        DATABASE_REFETCH_MIN_INTERVAL_MS -
+          (Date.now() - lastDatabaseRefetchAtRef.current),
+      );
+      databaseRefetchTimerRef.current = window.setTimeout(() => {
+        databaseRefetchTimerRef.current = undefined;
+        const opts = pendingDatabaseRefetchOptionsRef.current;
+        pendingDatabaseRefetchOptionsRef.current = null;
+        void fetchData(opts ?? undefined);
+      }, wait);
+    },
+    [fetchData],
+  );
+
   useEffect(() => {
     // loading.tsx renders this component purely for its chrome; never fetch.
     if (chromeOnly) return;
@@ -1443,8 +1497,10 @@ export default function ViewPage({
       // A task row changed (often a task the email AI auto-created from a
       // thread). Refresh tasks, but NOT the inbox list — pulling inbox items here
       // replaced the whole list out from under the reader and was a source of the
-      // post-load shifting. The inbox owns its own 60s refresh + realtime.
-      void fetchData({ includeInboxItems: false });
+      // post-load shifting. The inbox owns its own refresh + realtime.
+      // Debounced: a burst of task writes must not refetch /api/database
+      // on every event (Disk IO).
+      scheduleDatabaseRefetch({ includeInboxItems: false });
     },
   });
 
@@ -1522,10 +1578,12 @@ export default function ViewPage({
         }
 
         const changedThreadCount = Number(payload?.changedThreadCount || 0);
-        const syncedMailboxCount = Number(payload?.syncedMailboxCount || 0);
 
-        if (changedThreadCount > 0 || syncedMailboxCount > 0) {
-          await fetchData({ includeInboxItems: true });
+        // A successful sync used to increment syncedMailboxCount even when
+        // no mail changed, which triggered a full /api/database reload every
+        // poll. Only refetch when threads actually changed, and debounce.
+        if (changedThreadCount > 0) {
+          scheduleDatabaseRefetch({ includeInboxItems: true });
         }
       } catch {
         // Keep background inbox sync silent during normal app usage.
@@ -1582,7 +1640,7 @@ export default function ViewPage({
     // `view` is intentionally not a dependency: the background sync is global,
     // so re-running it on every navigation only re-issued the provider sync.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchData, isEmailThreadPopout, user]);
+  }, [fetchData, scheduleDatabaseRefetch, isEmailThreadPopout, user]);
 
   useEffect(() => {
     if (!user?.id) return;

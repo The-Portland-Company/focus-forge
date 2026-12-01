@@ -23,7 +23,14 @@
 const { createClient } = require("@supabase/supabase-js");
 
 const POLL_INTERVAL_MS = 15 * 1000;
+// When the outbox is empty (or a drain cycle errors), back off so a quiet
+// project does not hit sync_outbox every 15s.
+const EMPTY_OUTBOX_POLL_INTERVAL_MS = 120 * 1000;
 const BATCH_SIZE = 25;
+
+function nextPollIntervalMs(processedCount) {
+  return processedCount > 0 ? POLL_INTERVAL_MS : EMPTY_OUTBOX_POLL_INTERVAL_MS;
+}
 
 // Contract §10: 1s, 5s, 30s, 5m, 30m, then every 6h up to 7 days.
 const BACKOFF_MS = [1_000, 5_000, 30_000, 5 * 60_000, 30 * 60_000];
@@ -363,31 +370,42 @@ async function run(options = {}) {
   let stopping = false;
 
   const tick = async () => {
-    if (stopping) return;
+    if (stopping) return EMPTY_OUTBOX_POLL_INTERVAL_MS;
     try {
       const enabled = await isEnabled(forgeClient);
       if (!enabled) {
-        return;
+        return EMPTY_OUTBOX_POLL_INTERVAL_MS;
       }
       const specsClient = createSpecsAdminClient();
       const { processed } = await drainOnce(forgeClient, specsClient);
       if (processed > 0) {
         console.log("[SpecsSyncWorker] drained outbox", { processed });
       }
+      return nextPollIntervalMs(processed);
     } catch (error) {
       console.error("[SpecsSyncWorker] drain cycle failed", {
         error: error instanceof Error ? error.message : String(error),
       });
+      return EMPTY_OUTBOX_POLL_INTERVAL_MS;
     }
   };
 
-  await tick();
-  const timer = setInterval(() => void tick(), POLL_INTERVAL_MS);
+  let timer = null;
+  const schedule = (ms) => {
+    timer = setTimeout(() => {
+      void tick().then((nextMs) => {
+        if (!stopping) schedule(nextMs);
+      });
+    }, ms);
+  };
+
+  const firstDelay = await tick();
+  if (!stopping) schedule(firstDelay);
 
   const shutdown = async () => {
     if (stopping) return;
     stopping = true;
-    clearInterval(timer);
+    if (timer) clearTimeout(timer);
     if (exitOnShutdown) {
       process.exit(0);
     }
@@ -404,11 +422,14 @@ async function run(options = {}) {
 module.exports = {
   startSpecsSyncWorker: run,
   nextBackoffMs,
+  nextPollIntervalMs,
   applyOutboundRow,
   topologicallySortOutboxRows,
   BACKOFF_MS,
   BACKOFF_FLOOR_MS,
   DEAD_LETTER_AFTER_MS,
+  POLL_INTERVAL_MS,
+  EMPTY_OUTBOX_POLL_INTERVAL_MS,
 };
 
 if (require.main === module) {

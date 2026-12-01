@@ -170,6 +170,9 @@ import {
   collectThreadAttachments,
   countStoredGalleryAttachments,
 } from "@/lib/email-inbox/attachments";
+import {
+  shouldRunMailboxReconcile,
+} from "@/lib/email-inbox/reconcile-throttle";
 
 type VisibleScope = {
   orgMemberships: Array<{ organization_id: string; is_owner: boolean | null }>;
@@ -3108,30 +3111,23 @@ export async function getUnreadBadgeCountForUser(
     return 0;
   }
 
-  // Fetch the minimal set of unread threads still living in the active inbox and
-  // count in JS. This mirrors the client badge logic exactly and avoids
-  // PostgREST NULL quirks (`classification`/`origin` are nullable on inbound
-  // threads, and `.neq()` would silently drop NULL rows).
-  // Only `status`, `classification`, and `is_unread` are real columns here;
-  // `origin` is derived in the app layer (always "inbound" for stored threads),
-  // so we exclude spam by classification and count the rest. Counted in JS to
-  // sidestep PostgREST NULL handling on the nullable `classification` column.
-  const { data: rows } = await admin
+  // SQL head count (no row download). `.neq("classification", "spam")` alone
+  // would drop NULL classifications in PostgREST, so the OR includes NULLs.
+  // Matches the previous JS filter: unread + active/needs_project, not spam.
+  const { count, error } = await admin
     .from("email_threads")
-    .select("classification")
+    .select("id", { count: "exact", head: true })
     .in("mailbox_id", mailboxIds)
     .eq("is_unread", true)
-    .in("status", ["active", "needs_project"]);
+    .in("status", ["active", "needs_project"])
+    .or("classification.is.null,classification.neq.spam");
 
-  if (!rows) {
+  if (error) {
+    console.error("[email-inbox] getUnreadBadgeCountForUser failed", error);
     return 0;
   }
 
-  return rows.reduce(
-    (count: number, row: any) =>
-      row.classification === "spam" ? count : count + 1,
-    0,
-  );
+  return count ?? 0;
 }
 
 export async function listSenderHistoryForUser(
@@ -4461,6 +4457,8 @@ function runThreadAnalysisInBackground(
 // still moving messages provider-side.
 const pendingReconcileTasks = new Set<Promise<void>>();
 const reconcilingMailboxes = new Set<string>();
+// Process-local last-run timestamps for the 10-minute reconcile throttle.
+const lastMailboxReconcileAt = new Map<string, number>();
 
 type ReconcileParams = {
   userId: string;
@@ -4809,16 +4807,29 @@ export async function syncMailboxById(userId: string, mailboxId: string) {
       updated_at: new Date().toISOString(),
     });
 
-    runMailboxReconcileInBackground({
-      userId,
-      mailbox,
-      transportMailbox,
-      mailboxId,
-      changedThreadIds,
-      notificationCandidates,
-      processedThreads,
-      hadPreviousSync,
-    });
+    // Skip the heavy Sent/Drafts/read-state/folder/spam reconcile on empty
+    // inbound polls, and never run it more than once per 10 minutes per
+    // mailbox (periodic catch-up still runs when the window has elapsed).
+    const isNoOp =
+      changedThreadIds.size === 0 && (messages?.length ?? 0) === 0;
+    if (
+      shouldRunMailboxReconcile({
+        isNoOp,
+        lastReconcileAt: lastMailboxReconcileAt.get(mailboxId),
+      })
+    ) {
+      lastMailboxReconcileAt.set(mailboxId, Date.now());
+      runMailboxReconcileInBackground({
+        userId,
+        mailbox,
+        transportMailbox,
+        mailboxId,
+        changedThreadIds,
+        notificationCandidates,
+        processedThreads,
+        hadPreviousSync,
+      });
+    }
 
     return {
       syncedMessageCount: messages.length,
@@ -4854,14 +4865,12 @@ export async function syncMailboxById(userId: string, mailboxId: string) {
 
 // Minimum interval between background IMAP polls per mailbox, in ms.
 //
-// The user-facing `syncFrequencyMinutes` (default 5) was historically used as
-// the gate here, which capped worst-case "new mail -> shown" latency at ~5
-// minutes regardless of how fast the client polled `sync-due`. We decouple the
-// two: the actual poll floor is `min(syncFrequencyMinutes, FLOOR)` so a focused
-// client can surface mail within ~1 minute while still respecting provider
-// rate limits (60s polls are well within Gmail/IMAP allowances and far gentler
-// on the server than a long-lived IDLE connection on Railway). Mailboxes
-// configured to sync *less* often than the floor still honor their setting.
+// The user-facing `syncFrequencyMinutes` (default 5) is the poll interval.
+// BACKGROUND_SYNC_FLOOR_MS is a *minimum* interval: a mailbox cannot sync
+// more often than once a minute (provider rate limits, Disk IO). Use
+// Math.max(syncFrequencyMinutes, FLOOR) so a 5- or 15-minute setting is
+// honored rather than being collapsed to 60s. The IMAP IDLE worker still
+// surfaces new mail immediately when it is running.
 const BACKGROUND_SYNC_FLOOR_MS = 60 * 1000;
 
 // Process-global so a hot reload (dev) or a repeated call from a worker's
@@ -4956,7 +4965,7 @@ export async function syncDueMailboxesForUser(userId: string) {
       ? new Date(mailbox.lastSyncedAt).getTime()
       : 0;
 
-    const dueAfterMs = Math.min(
+    const dueAfterMs = Math.max(
       mailbox.syncFrequencyMinutes * 60 * 1000,
       BACKGROUND_SYNC_FLOOR_MS,
     );

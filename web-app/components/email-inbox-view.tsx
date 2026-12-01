@@ -295,7 +295,6 @@ const DEFAULT_PROFILE_SETTINGS = JSON.stringify(
 // sooner via realtime); background reprocess churn no longer disturbs the list
 // between ticks (see reconcileAdditive), so there is no reason to poll faster
 // when realtime is disconnected.
-const INBOX_REFRESH_INTERVAL_MS = 60 * 1000;
 
 /**
  * How long after a click background snapshots wait before replacing the list.
@@ -3946,111 +3945,27 @@ export function EmailInboxView({
     });
   };
 
-  const syncDueMailboxes = async (targetMailboxes: Mailbox[]) => {
-    const now = Date.now();
-    const dueMailboxes = targetMailboxes.filter((mailbox) => {
-      if (!mailbox.autoSyncEnabled) return false;
-
-      const lastSyncedAt = mailbox.lastSyncedAt
-        ? new Date(mailbox.lastSyncedAt).getTime()
-        : 0;
-      // Cap the client-side due check at the same 60s floor the server enforces
-      // (see syncDueMailboxesForUser BACKGROUND_SYNC_FLOOR_MS). Otherwise this
-      // pre-filter refuses to POST /sync-due until the full syncFrequencyMinutes
-      // (default 5 min) has elapsed, which is the only thing that reconciles
-      // Gmail read/unread flag changes for existing messages — making
-      // "mark as read" in Gmail take up to ~5 min to reflect in the inbox.
-      const dueAfterMs = Math.min(
-        mailbox.syncFrequencyMinutes * 60 * 1000,
-        60 * 1000,
-      );
-      return now - lastSyncedAt >= dueAfterMs;
-    });
-
-    if (dueMailboxes.length === 0) {
-      return {
-        syncedMailboxCount: 0,
-        changedThreadCount: 0,
-      };
-    }
-
-    const response = await fetch("/api/email/mailboxes/sync-due", {
-      method: "POST",
-      credentials: "include",
-    });
-    const payload = await response.json().catch(() => null);
-
-    if (!response.ok) {
-      throw new Error(payload?.error || "Failed to sync due mailboxes");
-    }
-
-    return {
-      syncedMailboxCount: Number(payload?.syncedMailboxCount || 0),
-      changedThreadCount: Number(payload?.changedThreadCount || 0),
-    };
-  };
-
   refreshInboxStateRef.current = refreshInboxState;
 
   // Near real-time inbox updates: subscribe to Supabase Realtime postgres_changes
   // on public.email_threads for the signed-in user. When the in-process IMAP IDLE
   // worker writes new rows, this debounces and refetches the inbox. Gated on the
-  // inbox view being active; falls back to the poll below when not connected.
-  const { connected: isRealtimeConnected } = useEmailRealtime({
+  // inbox view being active. view-client owns background /sync-due polling.
+  useEmailRealtime({
     userId: currentUserId,
     enabled: isEmailInboxView(view),
     onChange: handleRealtimeChange,
   });
 
-  useEffect(() => {
-    if (!isEmailInboxView(view)) return;
+  // Background /sync-due polling lives in view-client (IMAP IDLE worker +
+  // hidden-tab backoff). Duplicating it here doubled Disk IO whenever the
+  // inbox was open. Realtime (above) plus the one-shot mount sync below
+  // keep the list fresh.
 
-    void (async () => {
-      try {
-        const result = await syncDueMailboxes(mailboxesRef.current);
-        if (result.syncedMailboxCount > 0 || result.changedThreadCount > 0) {
-          await refreshInboxStateRef.current?.({
-            allowBrowserNotifications: true,
-            skipMailboxes: true,
-          });
-        }
-      } catch {
-        // Keep automatic refresh silent while the user is working in the inbox.
-      }
-    })();
-
-    const pollIntervalMs = INBOX_REFRESH_INTERVAL_MS;
-
-    const interval = window.setInterval(() => {
-      void (async () => {
-        try {
-          const result = await syncDueMailboxes(mailboxesRef.current);
-          if (result.syncedMailboxCount > 0 || result.changedThreadCount > 0) {
-            await refreshInboxStateRef.current?.({
-              allowBrowserNotifications: true,
-              // Mailboxes change rarely; the interval branch was the only
-              // high-frequency caller still refetching /api/email/mailboxes.
-              skipMailboxes: true,
-            });
-          }
-        } catch {
-          // Keep polling silent while the user is working in the inbox.
-        }
-      })();
-    }, pollIntervalMs);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [view, isRealtimeConnected]);
-
-  // Opening or refreshing the inbox must pull mail from the providers, not just
-  // replay what is already cached. The recurring effect above can't do it on a
-  // cold load: it pre-filters against `mailboxesRef`, which is still empty until
-  // the first inbox fetch lands, so a refresh would sit on stale mail for a full
-  // poll interval. This posts sync-due once per mount and lets the server's
-  // BACKGROUND_SYNC_FLOOR (60s) throttle rapid refreshes, so hammering reload
-  // never hammers Gmail/IMAP.
+  // Opening the inbox must pull mail from the providers, not just replay
+  // what is already cached. This posts sync-due once per mount; the server
+  // honors each mailbox's syncFrequencyMinutes (minimum 60s) so hammering
+  // reload never hammers Gmail/IMAP.
   const didSyncOnInboxMountRef = useRef(false);
 
   useEffect(() => {
@@ -4078,7 +3993,7 @@ export function EmailInboxView({
           });
         }
       } catch {
-        // Keep the load-time sync silent; the poll below is the safety net.
+        // Keep the load-time sync silent; view-client + realtime are the safety net.
       }
     })();
   }, [view]);
