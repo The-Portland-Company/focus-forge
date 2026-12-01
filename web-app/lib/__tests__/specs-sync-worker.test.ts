@@ -251,3 +251,17 @@ describe("topologicallySortOutboxRows", () => {
     assert.ok(indexOf(rootTask) < indexOf(childTask));
   });
 });
+
+
+describe("nextPollIntervalMs", () => {
+  test("stays on the 15s interval while the outbox had work", () => {
+    assert.equal(worker.nextPollIntervalMs(1), worker.POLL_INTERVAL_MS);
+    assert.equal(worker.nextPollIntervalMs(25), worker.POLL_INTERVAL_MS);
+    assert.equal(worker.POLL_INTERVAL_MS, 15 * 1000);
+  });
+
+  test("backs off to 120s when the outbox is empty", () => {
+    assert.equal(worker.nextPollIntervalMs(0), worker.EMPTY_OUTBOX_POLL_INTERVAL_MS);
+    assert.equal(worker.EMPTY_OUTBOX_POLL_INTERVAL_MS, 120 * 1000);
+  });
+});
