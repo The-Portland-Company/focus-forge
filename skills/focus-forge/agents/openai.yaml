@@ -1,0 +1,4 @@
+interface:
+  display_name: "Focus Forge"
+  short_description: "Search and create Forge work items."
+  default_prompt: "Use $focus-forge to find the right Forge parent and create the work item."
