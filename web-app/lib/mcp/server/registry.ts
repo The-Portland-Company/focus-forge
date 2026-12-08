@@ -1,6 +1,7 @@
 import { EMAIL_MCP_TOOLS } from "@/lib/mcp/tools/email";
 import { PLANNING_MCP_TOOLS } from "@/lib/mcp/tools/planning";
 import { BILLING_MCP_TOOLS } from "@/lib/mcp/tools/billing";
+import { RULES_MCP_TOOLS } from "@/lib/mcp/tools/rules";
 import type { McpTool } from "./types";
 
 /**
@@ -18,6 +19,7 @@ const withPaidGate = (tools: McpTool[]): McpTool[] =>
 export const MCP_TOOLS: McpTool[] = [
   ...withPaidGate(EMAIL_MCP_TOOLS),
   ...withPaidGate(PLANNING_MCP_TOOLS),
+  ...withPaidGate(RULES_MCP_TOOLS),
   ...BILLING_MCP_TOOLS, // always free
 ];
 
