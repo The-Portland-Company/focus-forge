@@ -100,6 +100,15 @@ const DOCUMENTED_SAFE_EXCEPTIONS = new Set<string>([
   "/api/mobile/auth/apple",
   "/api/mobile/auth/apple/oauth-url",
   "/api/mobile/auth/refresh",
+  // Mobile registration / SSO (608ceed): also pre-session by definition.
+  // Sign-up and password reset call Supabase with the anon client (the same
+  // public auth API the app itself exposes); the provider list and OAuth URL
+  // return only which sign-in methods are configured and a redirect URL.
+  // Note: register and password/reset are not rate limited today.
+  "/api/mobile/auth/register",
+  "/api/mobile/auth/password/reset",
+  "/api/mobile/auth/providers",
+  "/api/mobile/auth/oauth/[provider]/url",
   // Static OpenAPI/prompt documentation for the public developer docs pages
   // (/developer/api) — no user data, no side effects.
   "/api/v1/time/openapi",
