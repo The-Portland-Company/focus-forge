@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createClient } from "@/lib/supabase/server"
-import { getAdminClient } from "@/lib/supabase/admin"
-import { recordAIMemoryEvent } from "@/lib/ai-memory/write"
-import { generateEmbedding } from "@/lib/ai-core/embeddings"
 import { requireViewerOrUnauthorized } from "@/lib/auth/require-viewer";
+import {
+  AIMemoryNotFoundError,
+  softDeleteMemoryForUser,
+  updateMemoryForUser,
+} from "@/lib/ai-memory/manual-memories"
 
 // PUT /api/ai-memory/memories/[id] — edit / archive a memory
 export async function PUT(
@@ -16,75 +17,25 @@ export async function PUT(
 
     if (viewerResult instanceof NextResponse) return viewerResult;
 
-    const { supabase, user } = viewerResult;
-
-    const session = { user };
-
-    const admin = getAdminClient()
-    const userId = session.user.id
-
-    const { data: existing, error: fetchError } = await admin
-      .from("ai_memories")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", userId)
-      .maybeSingle()
-
-    if (fetchError) throw new Error(fetchError.message)
-    if (!existing) {
-      return NextResponse.json({ error: "Not found" }, { status: 404 })
-    }
+    const { user } = viewerResult;
 
     const body = await request.json()
     const { memoryType, inputText, outcome, normalizedSummary, status } =
       body ?? {}
 
-    const update: Record<string, unknown> = {}
-    if (memoryType !== undefined) update.memory_type = memoryType
-    if (normalizedSummary !== undefined)
-      update.normalized_summary = normalizedSummary
-    if (outcome !== undefined) update.outcome_json = outcome
-    if (status !== undefined) update.status = status
+    const memory = await updateMemoryForUser(user.id, id, {
+      memoryType,
+      inputText,
+      outcome,
+      normalizedSummary,
+      status,
+    })
 
-    const inputChanged =
-      inputText !== undefined && inputText !== existing.input_text
-    if (inputText !== undefined) update.input_text = inputText
-    if (inputChanged) {
-      update.embedding = await generateEmbedding(inputText)
-    }
-
-    const { data, error } = await admin
-      .from("ai_memories")
-      .update(update)
-      .eq("id", id)
-      .eq("user_id", userId)
-      .select()
-      .single()
-
-    if (error) throw new Error(error.message)
-
-    // Record event (best-effort).
-    try {
-      const eventType =
-        status === "archived" ? "memory_archived" : "memory_edited"
-      await recordAIMemoryEvent(admin, {
-        user_id: userId,
-        source_type: "manual",
-        source_id: id,
-        event_type: eventType,
-        before_json: {
-          input_text: existing.input_text,
-          status: existing.status,
-        },
-        after_json: { input_text: data.input_text, status: data.status },
-        reason: "manual",
-      })
-    } catch (e) {
-      console.error("memory edit event record failed:", e)
-    }
-
-    return NextResponse.json({ memory: data })
+    return NextResponse.json({ memory })
   } catch (error) {
+    if (error instanceof AIMemoryNotFoundError) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 })
+    }
     console.error("PUT /api/ai-memory/memories/[id] error:", error)
     return NextResponse.json(
       { error: "Failed to update memory" },
@@ -104,32 +55,9 @@ export async function DELETE(
 
     if (viewerResult instanceof NextResponse) return viewerResult;
 
-    const { supabase, user } = viewerResult;
+    const { user } = viewerResult;
 
-    const session = { user };
-
-    const admin = getAdminClient()
-    const userId = session.user.id
-
-    const { error } = await admin
-      .from("ai_memories")
-      .update({ status: "deleted" })
-      .eq("id", id)
-      .eq("user_id", userId)
-
-    if (error) throw new Error(error.message)
-
-    try {
-      await recordAIMemoryEvent(admin, {
-        user_id: userId,
-        source_type: "manual",
-        source_id: id,
-        event_type: "memory_deleted",
-        reason: "manual",
-      })
-    } catch (e) {
-      console.error("memory delete event record failed:", e)
-    }
+    await softDeleteMemoryForUser(user.id, id)
 
     return NextResponse.json({ success: true })
   } catch (error) {

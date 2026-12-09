@@ -2527,6 +2527,64 @@ export async function listRulesForUser(userId: string): Promise<EmailRule[]> {
   return Array.from(merged.values()).sort((a, b) => a.priority - b.priority);
 }
 
+/** One rule the user can see (same visibility as listRulesForUser). */
+export async function getRuleForUser(
+  userId: string,
+  ruleId: string,
+): Promise<EmailRule> {
+  const rules = await listRulesForUser(userId);
+  const rule = rules.find((item) => item.id === ruleId);
+  if (!rule) {
+    throw new Error("Rule not found");
+  }
+  return rule;
+}
+
+/**
+ * Throws unless the user may change or delete this rule. Mirrors the
+ * email_rules "manage" RLS policy: the rule's own user, a mailbox manager for
+ * a mailbox rule, or an org owner/admin for an org rule (super admins always).
+ * Used by the MCP rule tools before they call updateRule/deleteRule, whose own
+ * checks only cover mailbox-scoped rules.
+ */
+export async function ensureRuleManage(
+  userId: string,
+  ruleId: string,
+): Promise<EmailRule> {
+  const admin = getAdminClient();
+  const { data: rule } = await admin
+    .from("email_rules")
+    .select("*")
+    .eq("id", ruleId)
+    .maybeSingle();
+  if (!rule) {
+    throw new Error("Rule not found");
+  }
+  if (rule.user_id && String(rule.user_id) === userId) {
+    return coerceRule(rule);
+  }
+  const scope = await getVisibleScope(userId);
+  if (scope.role === "super_admin") {
+    return coerceRule(rule);
+  }
+  if (rule.mailbox_id) {
+    await ensureMailboxManage(userId, String(rule.mailbox_id));
+    return coerceRule(rule);
+  }
+  if (rule.organization_id) {
+    const orgId = String(rule.organization_id);
+    const isOrgAdmin = scope.orgMemberships.some(
+      (row) =>
+        row.organization_id === orgId &&
+        (row.is_owner || scope.role === "admin"),
+    );
+    if (isOrgAdmin) {
+      return coerceRule(rule);
+    }
+  }
+  throw new Error("Rule not found");
+}
+
 export async function getRuleStatsForUser(userId: string) {
   const rules = await listRulesForUser(userId);
   return {

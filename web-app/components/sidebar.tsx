@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   Bomb,
+  NotebookPen,
   Calendar,
   CalendarDays,
   Star,
@@ -2280,6 +2281,33 @@ export function Sidebar({
           >
             <Bomb className="w-4 h-4" />
             Domino Board
+          </Link>
+        )}
+
+        {isCollapsed ? (
+          <Tooltip content="Journal">
+            <Link
+              href="/journal"
+              className={`w-full flex items-center justify-center px-2 py-2 rounded-lg text-sm transition-colors ${
+                currentView === "journal"
+                  ? "text-white"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <NotebookPen className="w-4 h-4" />
+            </Link>
+          </Tooltip>
+        ) : (
+          <Link
+            href="/journal"
+            className={`w-full flex items-center gap-3 pl-1.5 pr-3 py-1 rounded-lg text-sm transition-colors ${
+              currentView === "journal"
+                ? "text-white"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <NotebookPen className="w-4 h-4" />
+            Journal
           </Link>
         )}
 
