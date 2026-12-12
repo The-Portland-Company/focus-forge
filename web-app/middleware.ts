@@ -52,6 +52,10 @@ const publicRoutes = [
   // Public email-attachment share links — an unguessable token gates each one;
   // the recipient has no Focus Forge account, so this must render logged-out.
   "/api/public/attachments",
+  // Public sales-pricing endpoint — read-only subscription pricing for the
+  // marketing site (CORS-pinned to focusfactoryapp.com inside the route). No
+  // session; the data is public.
+  "/api/public/sales-pricing",
   "/docs/focus-time-agent",
   "/docs/focus-time-openapi",
   "/developer/api",

@@ -3,6 +3,7 @@ import { PLANNING_MCP_TOOLS } from "@/lib/mcp/tools/planning";
 import { BILLING_MCP_TOOLS } from "@/lib/mcp/tools/billing";
 import { RULES_MCP_TOOLS } from "@/lib/mcp/tools/rules";
 import { JOURNAL_MCP_TOOLS } from "@/lib/mcp/tools/journal";
+import { PRICING_MCP_TOOLS } from "@/lib/mcp/tools/pricing";
 import type { McpTool } from "./types";
 
 /**
@@ -23,6 +24,7 @@ export const MCP_TOOLS: McpTool[] = [
   ...withPaidGate(RULES_MCP_TOOLS),
   ...withPaidGate(JOURNAL_MCP_TOOLS),
   ...BILLING_MCP_TOOLS, // always free
+  ...PRICING_MCP_TOOLS, // always free (public pricing)
 ];
 
 export const findMcpTool = (name: string): McpTool | undefined =>
