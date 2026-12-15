@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { getProjectOrgIds, getProjectOrgIdsMap } from "@/lib/db/project-orgs";
+import { laDay } from "./dates";
 import { parseGoalThreadId, parseTaskDescription, taskNumberFromTitle } from "./parse";
 
 export type ReportStatus = "done" | "in_progress" | "waiting" | "todo";
@@ -18,7 +19,10 @@ export interface ReportTask {
   title: string;
   status: ReportStatus;
   percent: number | null;
-  askedOn: string | null;
+  /** ISO days (America/Los_Angeles): requested, created, completed (null = show a dash). */
+  requestedOn: string | null;
+  createdOn: string | null;
+  completedOn: string | null;
   clientWording: string | null;
   proof: string | null;
   blocker: string | null;
@@ -61,6 +65,8 @@ export interface RawTask {
   name: string | null;
   description: string | null;
   completed: boolean | null;
+  created_at?: string | null;
+  completed_at?: string | null;
   goal_id: string | null;
   parent_id: string | null;
 }
@@ -184,7 +190,7 @@ export function pickMessage(messages: EmailSourceMessage[], askedOn: string | nu
   if (messages.length === 0) return null;
   const sorted = [...messages].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
   if (!askedOn) return sorted[0];
-  const day = (m: EmailSourceMessage) => (m.at ?? "").slice(0, 10);
+  const day = (m: EmailSourceMessage) => laDay(m.at) ?? "";
   const same = sorted.find((m) => day(m) === askedOn);
   if (same) return same;
   const before = sorted.filter((m) => day(m) !== "" && day(m) <= askedOn);
@@ -272,7 +278,12 @@ export function buildReport(input: {
       title: name,
       status,
       percent: status === "in_progress" || status === "waiting" ? parsed.percent : null,
-      askedOn: parsed.askedOn,
+      // Requested: the labelled request date, else the linked email's day.
+      requestedOn: parsed.askedOn ?? (msg ? laDay(msg.at) : null),
+      // Created / Completed: labelled overrides win over Forge timestamps
+      // (tasks are sometimes logged after the work was done). Not done = dash.
+      createdOn: parsed.createdOn ?? laDay(t.created_at),
+      completedOn: t.completed ? parsed.completedOn ?? laDay(t.completed_at) : null,
       clientWording: parsed.clientWording,
       proof: parsed.proof,
       // A completed task never asks the client anything.
@@ -320,7 +331,7 @@ export function buildReport(input: {
     .map(({ msg, anchor, tasks }) => ({
       anchor,
       subject: scrubLine(msg.subject, 200) || "(no subject)",
-      date: msg.at && /^\d{4}-\d{2}-\d{2}/.test(msg.at) ? msg.at.slice(0, 10) : null,
+      date: laDay(msg.at),
       sender: scrubLine(msg.sender, 80) || "Client",
       body: bodyOf(msg) ?? "",
       tasks,
@@ -331,7 +342,7 @@ export function buildReport(input: {
   for (const e of emails) e.tasks.sort((a, b) => (pos.get(a.anchor) ?? 0) - (pos.get(b.anchor) ?? 0));
   return {
     projectName: title(input.projectName) || "Project",
-    generatedOn: now.toISOString().slice(0, 10),
+    generatedOn: laDay(now.toISOString()) ?? now.toISOString().slice(0, 10),
     total: all.length,
     done: all.filter((t) => t.status === "done").length,
     needsAnswer: all.filter((t) => t.blocker),
@@ -454,7 +465,7 @@ export async function loadClientReport(
       .order("created_at", { ascending: true }),
     admin
       .from("tasks")
-      .select("name,description,completed,goal_id,parent_id")
+      .select("name,description,completed,goal_id,parent_id,created_at,completed_at")
       .eq("project_id", projectId)
       .is("deleted_at", null)
       .order("todoist_order", { ascending: true }),

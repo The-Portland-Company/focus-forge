@@ -106,7 +106,7 @@ test("buildReport groups by goal, maps status, whitelists fields, hides unlabell
   const keys = new Set(report.groups.flatMap((g) => g.tasks.flatMap((t) => Object.keys(t))));
   assert.deepEqual(
     [...keys].sort(),
-    ["anchor", "askedOn", "blocker", "clientWording", "emailAnchor", "percent", "proof", "status", "title"],
+    ["anchor", "blocker", "clientWording", "completedOn", "createdOn", "emailAnchor", "percent", "proof", "requestedOn", "status", "title"],
   );
 });
 

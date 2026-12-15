@@ -78,7 +78,7 @@ const REPORT: ClientReport = {
           title: "<img src=x onerror=alert(1)>",
           status: "done",
           percent: null,
-          askedOn: "2026-12-12",
+          requestedOn: "2026-12-12", createdOn: "2026-12-13", completedOn: "2026-12-14",
           clientWording: '"quoted" & <i>wording</i>',
           proof: "See https://example.com/a?b=1&c=2 and http://insecure.test/x and javascript:alert(1) and https://mail.google.com/mail/#all/1",
           blocker: null,
@@ -89,7 +89,7 @@ const REPORT: ClientReport = {
           title: "Blocked",
           status: "waiting",
           percent: 50,
-          askedOn: null,
+          requestedOn: null, createdOn: null, completedOn: null,
           clientWording: null,
           proof: null,
           blocker: "Need number",
@@ -223,4 +223,38 @@ test("route passes the link creator and the app access check into the report loa
   assert.match(src, /createdBy:\s*link\.created_by/);
   assert.match(src, /canReadThread:\s*userCanReadThread/);
   assert.match(src, /import \{ userCanReadThread \} from "@\/lib\/email-inbox\/server"/);
+});
+
+test("dates column: three dates in short format, dash when missing, request date not in the asked label", () => {
+  const html = renderReportHtml(REPORT);
+  assert.match(html, /<dt>Requested<\/dt><dd>12 Dec 2026<\/dd>/);
+  assert.match(html, /<dt>Task created<\/dt><dd>13 Dec 2026<\/dd>/);
+  assert.match(html, /<dt>Completed<\/dt><dd>14 Dec 2026<\/dd>/);
+  // second fixture task has no dates at all: three dashes
+  assert.equal((html.match(/<dd>&mdash;<\/dd>/g) ?? []).length, 3);
+  // The "What you asked" heading no longer carries a date.
+  assert.doesNotMatch(html, /What you asked<\/a> \(see email\)[^<]*&middot;/);
+  assert.doesNotMatch(html, /What you asked[^<]*12 December/);
+});
+
+test("every row shares one grid: the answer cell is always present (spacer when empty)", () => {
+  const html = renderReportHtml(REPORT);
+  const rows = html.match(/<li class="task[^"]*"[\s\S]*?<\/li>/g) ?? [];
+  assert.equal(rows.length, 2);
+  for (const r of rows) assert.equal((r.match(/<div class="cell/g) ?? []).length, 6, "six cells per row");
+  assert.match(rows[0], /class="cell spacer" aria-hidden="true"/);
+  assert.doesNotMatch(rows[0], /Needs your answer/);
+  assert.match(rows[1], /Needs your answer/);
+  assert.doesNotMatch(html, /has-blk/);
+  assert.match(REPORT_CSS, /\.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.4fr\) minmax\(0,1\.4fr\) 11\.5rem minmax\(0,1fr\)/);
+});
+
+test("source-email back-links are a wrapping flex list with separators, never one nowrap run", () => {
+  const html = renderReportHtml(REPORT);
+  assert.match(html, /<ul class="backlist"><li><a href="#task-1">/);
+  assert.doesNotMatch(html, /<p class="back">/);
+  assert.match(REPORT_CSS, /\.backlist\{display:flex;flex-wrap:wrap;gap:/);
+  assert.match(REPORT_CSS, /\.backlist li\{min-width:0;max-width:100%;overflow-wrap:anywhere\}/);
+  assert.doesNotMatch(REPORT_CSS, /\.back a\{[^}]*nowrap/);
+  assert.match(REPORT_CSS, /main\{[^}]*min-width:0;overflow-wrap:anywhere/);
 });

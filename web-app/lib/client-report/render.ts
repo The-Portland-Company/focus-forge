@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { formatShortDay } from "./dates";
 import { STATUS_LABEL, type ClientReport, type ReportTask } from "./build";
 
 /**
@@ -103,12 +104,13 @@ export const REPORT_CSS = `
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
 body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
-main{width:100%;padding:1.5rem clamp(1rem,3vw,2.5rem) 1rem}
+main{width:100%;min-width:0;overflow-wrap:anywhere;padding:1.5rem clamp(1rem,3vw,2.5rem) 1rem}
 a{color:var(--accent);text-underline-offset:2px}
 a:hover{text-decoration:none}
 a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
 .brand{display:flex;align-items:center;gap:.6rem;color:var(--muted-foreground);font-size:.85rem;font-weight:600}
 .brand svg{width:1.5rem;height:1.5rem}
+h1,h2,h3,.meta,.summary,q{overflow-wrap:anywhere}
 h1{font-size:clamp(1.5rem,3vw,2rem);line-height:1.2;margin:1rem 0 .25rem;letter-spacing:-.01em}
 .meta{margin:0;color:var(--muted-foreground);font-size:.875rem}
 .summary{margin:1.25rem 0 0;display:grid;gap:.5rem;max-width:40rem}
@@ -147,15 +149,22 @@ h3 a:hover{text-decoration:underline}
 .did{background:var(--done);border-color:var(--done-edge)}
 .blk{background:var(--need);border-color:var(--need-edge)}
 .empty{color:var(--muted-foreground)}
+.spacer{display:none}
+.dates{margin:0;display:grid;gap:.35rem}
+.dates div{display:flex;justify-content:space-between;gap:.75rem;font-size:.85rem}
+.dates dt{margin:0;color:var(--muted-foreground);font-size:.8rem}
+.dates dd{margin:0;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .emails h2{margin-top:3rem}
 .email{margin:0 0 1rem;padding:1rem 1.25rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);scroll-margin-top:1rem}
 .email h3{margin-bottom:.15rem}
 .email .body{margin:.75rem 0;padding:.75rem 1rem;background:var(--ask);border-left:4px solid var(--ask-edge);border-radius:var(--radius);white-space:pre-wrap;overflow-wrap:anywhere}
-.email .back{margin:.5rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
-.email .back a{margin-right:.75rem;white-space:nowrap}
+.email .back{margin:.5rem 0 0;font-size:.85rem;color:var(--muted-foreground);min-width:0}
+.backlist{display:flex;flex-wrap:wrap;gap:.25rem .75rem;margin:.25rem 0 0;padding:0;min-width:0}
+.backlist li{min-width:0;max-width:100%;overflow-wrap:anywhere}
 footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground);font-size:.8rem}
 @media (min-width:64rem){
-.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) minmax(0,1fr);align-items:start;gap:1rem}
+.spacer{display:block}
+.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr);align-items:start;gap:1rem}
 .task>.cell.pillcell{padding-top:.1rem}
 }
 @media print{
@@ -181,32 +190,41 @@ function item(task: ReportTask): string {
   const a = anchorId(task.anchor);
   const { num, rest } = splitNumber(task.title);
   const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
-  const asked = formatReportDate(task.askedOn);
 
   const askedLabel = task.emailAnchor
     ? `<a href="#${anchorId(task.emailAnchor)}">What you asked</a> (see email)`
     : "What you asked";
   const askedCell = task.clientWording
-    ? `<div class="cell"><span class="lab">${askedLabel}${asked ? ` &middot; ${escapeHtml(asked)}` : ""}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
+    ? `<div class="cell"><span class="lab">${askedLabel}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
     : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
   const didCell = task.proof
     ? `<div class="cell"><span class="lab"><a href="#${a}">What was done</a></span><div class="did">${text(task.proof)}</div></div>`
     : `<div class="cell"><span class="lab">What was done</span><div class="empty">Not yet</div></div>`;
+  const day = (iso: string | null) => formatShortDay(iso) || "&mdash;";
+  const datesCell =
+    `<div class="cell"><span class="lab">Dates</span><dl class="dates">` +
+    `<div><dt>Requested</dt><dd>${day(task.requestedOn)}</dd></div>` +
+    `<div><dt>Task created</dt><dd>${day(task.createdOn)}</dd></div>` +
+    `<div><dt>Completed</dt><dd>${day(task.completedOn)}</dd></div></dl></div>`;
+  // The "Needs your answer" cell exists only when there is something to answer,
+  // so rows never carry a blank column.
+  // The cell is always emitted so every row shares one column grid; when there
+  // is nothing to answer it is an empty, hidden-from-AT spacer (display:none on mobile).
   const blkCell = task.blocker
     ? `<div class="cell"><span class="lab">Needs your answer</span><div class="blk">${text(task.blocker)}</div></div>`
-    : `<div class="cell"></div>`;
+    : `<div class="cell spacer" aria-hidden="true"></div>`;
 
   return (
     `<li class="task s-${task.status}" id="${a}">` +
     `<div class="cell"><h3><a href="#${a}">${num ? `<span class="num">${escapeHtml(num)}</span> ` : ""}${escapeHtml(rest)}</a></h3></div>` +
     `<div class="cell pillcell"><span class="pill">${escapeHtml(STATUS_LABEL[task.status])}${showBar ? ` ${task.percent}%` : ""}</span>` +
     `${showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : ""}</div>` +
-    `${askedCell}${didCell}${blkCell}</li>`
+    `${askedCell}${didCell}${datesCell}${blkCell}</li>`
   );
 }
 
 export function renderReportHtml(report: ClientReport): string {
-  const generated = formatReportDate(report.generatedOn);
+  const generated = formatShortDay(report.generatedOn);
   const ask =
     report.needsAnswer.length > 0
       ? `<section class="need" aria-labelledby="needs-answer"><h2 id="needs-answer">Needs your answer</h2><ul>` +
@@ -236,9 +254,9 @@ export function renderReportHtml(report: ClientReport): string {
               `<article class="email" id="${anchorId(e.anchor)}"><h3>${escapeHtml(e.subject)}</h3>` +
               `<p class="meta">${escapeHtml(e.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
               `<div class="body">${escapeHtml(e.body)}</div>` +
-              `<p class="back">Requests from this email: ${e.tasks
-                .map((t) => `<a href="#${anchorId(t.anchor)}">${escapeHtml(t.title)}</a>`)
-                .join("")}</p></article>`
+              `<div class="back">Requests from this email:<ul class="backlist">${e.tasks
+                .map((t) => `<li><a href="#${anchorId(t.anchor)}">${escapeHtml(t.title)}</a></li>`)
+                .join("")}</ul></div></article>`
             );
           })
           .join("") +

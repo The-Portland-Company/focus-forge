@@ -1,3 +1,5 @@
+import { isIsoDay } from "./dates";
+
 /**
  * Tolerant parser for the labelled plain-text lines that agents write into a
  * task (or goal) description for the Client Report, e.g.
@@ -34,6 +36,9 @@ export interface ParsedRequest {
   blocker: string | null;
   /** Forge email thread explicitly referenced by a labelled line, if any. */
   threadId: string | null;
+  /** Optional `Created:` / `Completed:` overrides (strict ISO day), else null. */
+  createdOn: string | null;
+  completedOn: string | null;
 }
 
 const MAX_FIELD = 2000;
@@ -64,10 +69,6 @@ function stripQuotes(value: string): string {
   return v;
 }
 
-function isRealDate(iso: string): boolean {
-  const d = new Date(`${iso}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;
-}
 
 /** "#7 Disconnect Stripe" -> 7 (leading number only). */
 export function taskNumberFromTitle(title: string | null | undefined): number | null {
@@ -75,9 +76,9 @@ export function taskNumberFromTitle(title: string | null | undefined): number | 
   return m ? Number(m[1]) : null;
 }
 
-type Key = "client wording" | "status" | "proof" | "blocker" | "source email" | "source" | "forge thread" | "thread";
+type Key = "created" | "completed" | "client wording" | "status" | "proof" | "blocker" | "source email" | "source" | "forge thread" | "thread";
 
-const KNOWN = /^(client wording|status|proof|blocker|source email|source|forge thread|thread)\s*[:–—-]\s*(.*)$/i;
+const KNOWN = /^(created|completed|client wording|status|proof|blocker|source email|source|forge thread|thread)\s*[:–—-]\s*(.*)$/i;
 // Any other "Some label: value" line ends the previous value and is itself ignored.
 const ANY_LABEL = /^[A-Za-z][A-Za-z0-9 /&'()#.-]{0,40}:(\s|$)/;
 
@@ -92,6 +93,8 @@ export function parseTaskDescription(description: string | null | undefined): Pa
     proof: null,
     blocker: null,
     threadId: null,
+    createdOn: null,
+    completedOn: null,
   };
   if (!description || typeof description !== "string") return out;
 
@@ -120,7 +123,7 @@ export function parseTaskDescription(description: string | null | undefined): Pa
         const n = req[1] ?? req[2];
         if (n) out.requestNumber = Number(n);
         const date = /\b(\d{4}-\d{2}-\d{2})\b/.exec(req[3] ?? "");
-        if (date && isRealDate(date[1])) out.askedOn = date[1];
+        if (date && isIsoDay(date[1])) out.askedOn = date[1];
       }
       continue;
     }
@@ -157,6 +160,14 @@ export function parseTaskDescription(description: string | null | undefined): Pa
       out.isClientRequest = true;
     }
   }
+
+  // Overrides: exactly one ISO day (a trailing period is tolerated); junk is ignored.
+  const isoOverride = (k: Key): string | null => {
+    const v = get(k)?.replace(/\.$/, "").trim();
+    return v && isIsoDay(v) ? v : null;
+  };
+  out.createdOn = isoOverride("created");
+  out.completedOn = isoOverride("completed");
 
   const status = get("status");
   if (status !== null) {
