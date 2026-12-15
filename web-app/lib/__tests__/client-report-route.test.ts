@@ -1,0 +1,176 @@
+/* eslint-env node */
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { renderReportHtml, linkify, isHiddenHost, REPORT_CSS_HASH, REPORT_CSS } from "../client-report/render";
+import { REPORT_HEADERS } from "../client-report/headers";
+import type { ClientReport } from "../client-report/build";
+import * as reportRoute from "../../app/report/[token]/route";
+
+const ALLOWED_EXPORTS = new Set(["GET", "dynamic"]);
+
+test("the report route exports no mutating handlers", () => {
+  const names = Object.keys(reportRoute);
+  for (const n of names) assert.ok(ALLOWED_EXPORTS.has(n), `unexpected export ${n}`);
+  for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
+    assert.equal((reportRoute as Record<string, unknown>)[m], undefined, m);
+  }
+  assert.equal(typeof reportRoute.GET, "function");
+});
+
+test("only route.ts exists under app/report and it has no write verbs in source", () => {
+  const dir = path.join(process.cwd(), "app", "report");
+  const files: string[] = [];
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f);
+      else files.push(f);
+    }
+  };
+  walk(dir);
+  assert.deepEqual(files.map((f) => path.basename(f)), ["route.ts"]);
+  const src = fs.readFileSync(files[0], "utf8");
+  assert.doesNotMatch(src, /export\s+(async\s+)?(function|const)\s+(POST|PUT|PATCH|DELETE)\b/);
+  assert.doesNotMatch(src, /dangerouslySetInnerHTML|"use client"/);
+});
+
+test("render source never uses dangerouslySetInnerHTML", () => {
+  const src = fs.readFileSync(path.join(process.cwd(), "lib", "client-report", "render.ts"), "utf8");
+  assert.doesNotMatch(src, /dangerouslySetInnerHTML/);
+});
+
+test("required response headers", () => {
+  assert.equal(REPORT_HEADERS["X-Robots-Tag"], "noindex, nofollow");
+  assert.equal(REPORT_HEADERS["Cache-Control"], "private, no-store");
+  assert.equal(REPORT_HEADERS["Referrer-Policy"], "no-referrer");
+  const csp = REPORT_HEADERS["Content-Security-Policy"];
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /script-src 'none'/);
+  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+});
+
+const REPORT: ClientReport = {
+  projectName: "<script>alert(1)</script>Proj",
+  generatedOn: "2026-12-15",
+  total: 2,
+  done: 1,
+  needsAnswer: [],
+  groups: [
+    {
+      goalName: "Goal <b>x</b>",
+      tasks: [
+        {
+          title: "<img src=x onerror=alert(1)>",
+          status: "done",
+          percent: null,
+          askedOn: "2026-12-12",
+          clientWording: '"quoted" & <i>wording</i>',
+          proof: "See https://example.com/a?b=1&c=2 and http://insecure.test/x and javascript:alert(1) and https://mail.google.com/mail/#all/1",
+          blocker: null,
+        },
+        {
+          title: "Blocked",
+          status: "waiting",
+          percent: 50,
+          askedOn: null,
+          clientWording: null,
+          proof: null,
+          blocker: "Need number",
+        },
+      ],
+    },
+  ],
+};
+REPORT.needsAnswer = [REPORT.groups[0].tasks[1]];
+
+test("all task text is escaped and only https links are rendered, with safe rel", () => {
+  const html = renderReportHtml(REPORT);
+  assert.ok(html.startsWith("<!DOCTYPE html>"));
+  assert.doesNotMatch(html, /<script/i);
+  assert.doesNotMatch(html, /<img/i);
+  assert.doesNotMatch(html, /<b>x/);
+  assert.match(html, /&lt;script&gt;/);
+  const anchors = html.match(/<a [^>]*>/g) ?? [];
+  assert.equal(anchors.length, 1);
+  assert.match(anchors[0], /href="https:\/\/example\.com\/a\?b=1&amp;c=2"/);
+  assert.match(anchors[0], /rel="noopener noreferrer nofollow"/);
+  assert.doesNotMatch(html, /href="http:/);
+  assert.doesNotMatch(html, /href="javascript:/);
+  assert.doesNotMatch(html, /mail\.google\.com/);
+  assert.match(html, /1 of 2 complete/);
+  assert.match(html, /Needs your answer/);
+  assert.match(html, /Waiting on you/);
+  assert.match(html, /The Portland Company/);
+  assert.doesNotMatch(html, /<script|<link|<iframe|<form/i);
+});
+
+test("inline stylesheet is unmodified by escaping so the CSP hash matches", async () => {
+  const { createHash } = await import("node:crypto");
+  const html = renderReportHtml(REPORT);
+  const m = /<style>([\s\S]*?)<\/style>/.exec(html);
+  assert.ok(m);
+  assert.equal(m![1], REPORT_CSS);
+  assert.equal(`sha256-${createHash("sha256").update(m![1]).digest("base64")}`, REPORT_CSS_HASH);
+});
+
+test("linkify drops the owner's mailbox and non-https urls", () => {
+  const parts = linkify("a https://mail.google.com/x b http://x.test c https://ok.test/p.");
+  const links = parts.filter((p) => typeof p !== "string");
+  assert.deepEqual(links, [{ href: "https://ok.test/p", label: "https://ok.test/p" }]);
+});
+
+test("mailbox hosts are hidden after normalization and suffix matching", () => {
+  for (const h of [
+    "mail.google.com", "MAIL.GOOGLE.COM", "mail.google.com.", "mail.google.com..",
+    "gmail.com", "www.gmail.com", "googlemail.com", "googlemail.com.", "x.googlemail.com",
+  ]) {
+    assert.equal(isHiddenHost(h), true, h);
+  }
+  for (const h of ["example.com", "notgmail.com", "gmail.com.evil.test", "mail.google.com.evil.test", "google.com"]) {
+    assert.equal(isHiddenHost(h), false, h);
+  }
+  const text = "https://mail.google.com./mail/x https://googlemail.com/a https://GMAIL.com./b https://ok.test/";
+  const links = linkify(text).filter((p) => typeof p !== "string");
+  assert.deepEqual(links, [{ href: "https://ok.test/", label: "https://ok.test/" }]);
+  const html = renderReportHtml({
+    ...REPORT,
+    groups: [{ goalName: "g", tasks: [{ ...REPORT.groups[0].tasks[0], proof: text }] }],
+  });
+  assert.doesNotMatch(html, /mail\.google|googlemail|gmail/i);
+});
+
+test("revoke route keeps its project_id scoping (cannot revoke another project's link)", () => {
+  const src = fs.readFileSync(
+    path.join(process.cwd(), "app", "api", "projects", "[id]", "report-links", "[linkId]", "route.ts"),
+    "utf8",
+  );
+  assert.match(src, /\.eq\("id", linkId\)/);
+  assert.match(src, /\.eq\("project_id", projectId\)/);
+  assert.match(src, /requireProjectAdmin\(/);
+});
+
+test("every 404 shares one body and header set", async () => {
+  const { notFoundResponse, NOT_FOUND_HEADERS } = await import("../client-report/not-found");
+  const a = notFoundResponse();
+  assert.equal(a.status, 404);
+  for (const [k, v] of Object.entries(NOT_FOUND_HEADERS)) assert.equal(a.headers.get(k), v);
+  assert.match(a.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
+});
+
+test("blocked-host urls are dropped from visible text, including with userinfo", () => {
+  for (const u of [
+    "https://x@mail.google.com/",
+    "https://user:pw@gmail.com./a",
+    "https://mail.google.com:badport/x",
+  ]) {
+    const parts = linkify(`see ${u} end`);
+    const joined = parts.map((p) => (typeof p === "string" ? p : p.label)).join("");
+    assert.doesNotMatch(joined, /mail\.google|gmail/i, u);
+  }
+  const ok = linkify("https://a:b@ok.test/p");
+  assert.ok(ok.every((p) => typeof p === "string"));
+  assert.doesNotMatch(ok.join(""), /a:b/);
+});

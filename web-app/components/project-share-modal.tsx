@@ -32,6 +32,13 @@ interface ProjectShare {
   has_passcode: boolean;
 }
 
+interface ReportLink {
+  id: string;
+  created_at: string;
+  expires_at: string | null;
+  last_viewed_at: string | null;
+}
+
 interface ProjectShareModalProps {
   isOpen: boolean;
   projectId: string;
@@ -78,6 +85,79 @@ export function ProjectShareModal({
   };
   const [permission, setPermission] = useState<"read" | "write">("read");
 
+  // Client report links (read-only, no sign-in). The raw token is only known
+  // right after creation, so it lives in memory here and is never refetched.
+  const [reportLinks, setReportLinks] = useState<ReportLink[]>([]);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [newReportUrl, setNewReportUrl] = useState<string | null>(null);
+  const [reportCopied, setReportCopied] = useState(false);
+  const [reportExpiryDays, setReportExpiryDays] = useState("");
+
+  const loadReportLinks = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/projects/${projectId}/report-links`, {
+        credentials: "include",
+      });
+      if (!res.ok) return; // not an owner/manager: section just stays empty
+      const payload = await res.json();
+      setReportLinks(payload.links || []);
+    } catch {
+      /* non-fatal */
+    }
+  }, [projectId]);
+
+  const createReportLink = async () => {
+    setReportBusy(true);
+    setError(null);
+    try {
+      const days = Number(reportExpiryDays);
+      const res = await fetch(`/api/projects/${projectId}/report-links`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expires_in_days: days > 0 ? days : undefined }),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload?.error || "Failed to create report link");
+      setNewReportUrl(`${window.location.origin}${payload.path}`);
+      setReportCopied(false);
+      setReportLinks((prev) => [payload.link, ...prev]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create report link");
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
+  const revokeReportLink = async (linkId: string) => {
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/report-links/${linkId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || "Failed to revoke report link");
+      }
+      setReportLinks((prev) => prev.filter((l) => l.id !== linkId));
+      setNewReportUrl(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to revoke report link");
+    }
+  };
+
+  const copyReportUrl = async () => {
+    if (!newReportUrl) return;
+    try {
+      await navigator.clipboard.writeText(newReportUrl);
+      setReportCopied(true);
+      window.setTimeout(() => setReportCopied(false), 2000);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const shareUrl = useCallback(
     (token: string) => `${origin}/share/${token}`,
@@ -104,7 +184,8 @@ export function ProjectShareModal({
   useEffect(() => {
     if (!isOpen) return;
     loadShares();
-  }, [isOpen, loadShares]);
+    void loadReportLinks();
+  }, [isOpen, loadShares, loadReportLinks]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -248,6 +329,101 @@ export function ProjectShareModal({
                 <ExternalLink className="h-3.5 w-3.5 text-zinc-500" />
               </a>
             </div>
+          </div>
+
+          <div className="h-px bg-zinc-800" />
+
+          {/* Client report link: read-only, no sign-in, minimal page */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-medium text-zinc-300">
+              Client report link
+            </h3>
+            <p className="text-xs text-zinc-500">
+              A minimal read-only page showing what the client asked for and
+              what was done. No sign-in. The link is shown once, so copy it
+              now.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={reportExpiryDays}
+                onChange={(e) => setReportExpiryDays(e.target.value)}
+                aria-label="Report link expiry"
+                className="rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-2 text-sm text-white"
+              >
+                <option value="">No expiry</option>
+                <option value="7">Expires in 7 days</option>
+                <option value="30">Expires in 30 days</option>
+                <option value="90">Expires in 90 days</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => void createReportLink()}
+                disabled={reportBusy}
+                className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-200 transition-colors hover:border-zinc-600 hover:text-white disabled:opacity-60"
+              >
+                {reportBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <LinkIcon className="h-4 w-4" />
+                )}
+                Create report link
+              </button>
+            </div>
+            {newReportUrl && (
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={newReportUrl}
+                  aria-label="New report link"
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-300"
+                />
+                <button
+                  type="button"
+                  onClick={() => void copyReportUrl()}
+                  className="rounded border border-zinc-700 bg-zinc-800 p-1.5 text-zinc-300 hover:text-white transition-colors"
+                  aria-label="Copy report link"
+                  title="Copy report link"
+                >
+                  {reportCopied ? (
+                    <Check className="h-4 w-4 text-green-400" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            )}
+            {reportLinks.length > 0 && (
+              <ul className="space-y-2">
+                {reportLinks.map((link) => (
+                  <li
+                    key={link.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-[11px] text-zinc-500"
+                  >
+                    <span>
+                      Created {formatDate(link.created_at, dateFormat)}
+                      {" · "}
+                      {link.expires_at
+                        ? `Expires ${formatDate(link.expires_at, dateFormat)}`
+                        : "No expiry"}
+                      {" · "}
+                      {link.last_viewed_at
+                        ? `Last viewed ${formatDate(link.last_viewed_at, dateFormat)}`
+                        : "Not viewed yet"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void revokeReportLink(link.id)}
+                      className="rounded border border-zinc-700 bg-zinc-800 p-1.5 text-red-400 hover:text-red-300 transition-colors"
+                      aria-label="Revoke report link"
+                      title="Revoke report link"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="h-px bg-zinc-800" />
