@@ -118,7 +118,7 @@ test("multi-line values continue only when indented or inside an open quote", ()
     [
       "REQUEST #4 (R, 2026-12-12)",
       'Client wording: "line one',
-      'line two"',
+      '  line two"',
       "PROOF: first",
       "  second line",
       "  - third line",
@@ -311,29 +311,62 @@ test("caps: oversize messages are omitted whole; extra emails beyond the cap dro
   for (const e of a.emails) assert.ok(e.body.length > 0); // no half-rendered message
 });
 
-test("an unclosed quote ends at the first blank line; the tail never publishes", () => {
-  const p = parseTaskDescription('REQUEST #1\nClient wording: "Need X\n\ninternal: pw hunter2\nmore secret');
-  assert.equal(p.clientWording, '"Need X');
-  assert.ok(!JSON.stringify(p).includes("hunter2"));
-  assert.ok(!JSON.stringify(p).includes("secret"));
+test("quotes are ordinary characters: reviewer regression inputs never leak flush-left or post-blank lines", () => {
+  const cases: Array<[string, string]> = [
+    ['REQUEST #1\nClient wording: \u201csmart unclosed\nhunter2\n\nafter', "hunter2"],
+    ['REQUEST #1\nPROOF: \u201cv\n- SECRET', "SECRET"],
+    ['REQUEST #1\nClient wording: \u201cmixed closer"\nhunter2\nmore', "hunter2"],
+    ['REQUEST #1\nClient wording: "Need X\n\ninternal: pw hunter2\nmore secret', "hunter2"],
+    ['REQUEST #1\r\nClient wording: "open\r\nhunter2\r\n', "hunter2"],
+  ];
+  for (const [input, secret] of cases) {
+    const out = JSON.stringify(parseTaskDescription(input));
+    assert.ok(!out.includes(secret), `${secret} leaked from ${JSON.stringify(input)}`);
+    assert.ok(!out.includes("after") && !out.includes("more"), JSON.stringify(input));
+  }
+  assert.equal(parseTaskDescription('REQUEST #1\nClient wording: "Need X\n\nx').clientWording, '"Need X');
 });
 
-test("an unclosed quote ends at the next known label", () => {
-  const p = parseTaskDescription('REQUEST #1\nClient wording: "Need X\nstill part\nPROOF: done\nBLOCKER: none');
-  assert.equal(p.clientWording, '"Need X\nstill part');
-  assert.equal(p.proof, "done");
+test("indent rule: tab or 2+ spaces continues; one space, flush-left, blank and labels end", () => {
+  const p = parseTaskDescription("REQUEST #1\nPROOF: a\n\tb\n  c\n d\ne\nBLOCKER: x\n   y");
+  assert.equal(p.proof, "a\nb\nc");
+  assert.equal(p.blocker, "x\ny");
+  assert.equal(parseTaskDescription("REQUEST #1\r\nPROOF: a\r\n  b\r\nc").proof, "a\nb");
 });
 
-test("quote line cap: never closing within 12 lines keeps only the first line", () => {
-  const body = Array.from({ length: 30 }, (_, i) => `leak line ${i}`).join("\n");
-  const p = parseTaskDescription(`REQUEST #1\nClient wording: "opening\n${body}`);
-  assert.equal(p.clientWording, '"opening');
-  assert.ok(!JSON.stringify(p).includes("leak"));
-  // A properly closed quote within the cap is kept whole.
-  const ok = parseTaskDescription('REQUEST #1\nClient wording: "a\nb\nc"');
-  assert.equal(ok.clientWording, "a\nb\nc");
+test("fuzz: no flush-left unlabelled line and nothing after a blank line ever appears in output", () => {
+  let seed = 123456789;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
+  const labels = ["REQUEST #1 (R, 2026-12-12)", 'Client wording: "q', "Client wording: \u201cq", "PROOF: p", "STATUS: s 50%", "BLOCKER: b", "Source email: https://x"];
+  let n = 0;
+  for (let i = 0; i < 4000; i++) {
+    const lines: string[] = [];
+    const secrets: string[] = [];
+    let continuable = false; // over-approximation: any label line may open a continuation
+    const count = 2 + Math.floor(rnd() * 10);
+    for (let k = 0; k < count; k++) {
+      const kind = rnd();
+      if (kind < 0.3) { lines.push(pick(labels)); continuable = true; }
+      else if (kind < 0.45) { lines.push(pick(["", "", "\r"])); continuable = false; }
+      else {
+        const secret = `SECRET${i}x${k}Z`;
+        const indent = pick(["", "", " ", "- ", "> ", "  ", "\t"]);
+        lines.push(`${indent}${secret}`);
+        const indented = /^(\t| {2,})/.test(indent);
+        // Must never appear: flush-left lines, and indented lines with no open continuation.
+        if (!indented || !continuable) secrets.push(secret);
+        if (!indented) continuable = false;
+      }
+    }
+    const out = JSON.stringify(parseTaskDescription(lines.join(pick(["\n", "\r\n"]))));
+    for (const sec of secrets) {
+      assert.ok(!out.includes(sec), `leak ${sec} in ${JSON.stringify(lines)}`);
+      n++;
+    }
+  }
+  assert.ok(n > 1000);
 });
-
 test("sign-off drops name/title/company lines and PO box lines", () => {
   const long = ["Please fix it.", "", "Best,", "Ricky Klontz", "Coach", "NIVBC", "208 555 1234", "PO Box 123", "extra1", "extra2", "extra3"].join("\n");
   const out = sanitizeEmailBody(long);

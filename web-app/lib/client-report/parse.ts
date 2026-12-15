@@ -13,9 +13,9 @@
  * DEFAULT-DENY: only the labels below are ever read. Every other line
  * (internal notes, source links, model names, anything unlabelled) is dropped
  * and can never reach the public page. A recognised label's value continues on
- * INDENTED following lines, or on any lines while a quote it opened is still
- * open, until the next label or a blank line. A flush-left unlabelled line
- * directly under a label is an internal note and ends the value.
+ * following lines indented by a tab or 2+ spaces, until the next label or a
+ * blank line. A flush-left unlabelled line directly under a label is an
+ * internal note and ends the value. Quotes carry no meaning here.
  */
 
 export interface ParsedRequest {
@@ -37,7 +37,6 @@ export interface ParsedRequest {
 }
 
 const MAX_FIELD = 2000;
-const MAX_QUOTE_LINES = 12;
 const NONE_VALUES = new Set(["", "none", "n/a", "na", "no", "nil", "-", "--", "—", "null"]);
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -98,33 +97,10 @@ export function parseTaskDescription(description: string | null | undefined): Pa
 
   const values = new Map<Key, string[]>();
   let current: string[] | null = null;
-  // Set while a value that opened with a quote has not yet closed it.
-  let quoteClose: string | null = null;
   let sawRequestLine = false;
 
-  const lines = description.slice(0, 40000).split(/\r\n|\r|\n/);
+  const lines = description.slice(0, 40000).replace(/\r\n?/g, "\n").split("\n");
   for (const raw of lines) {
-    if (quoteClose && current) {
-      // Inside an open quoted value. It ends at the first blank line or the
-      // next label, and may span at most MAX_QUOTE_LINES lines; a quote that
-      // never closes within the cap keeps only its first line.
-      const rt = raw.trim();
-      const cleaned = rt.replace(/\*\*/g, "").replace(/^[\s>*\u2022-]+/, "");
-      if (!rt || KNOWN.test(cleaned) || /^request\s*(#|\d|\()/i.test(cleaned)) {
-        quoteClose = null;
-        current = null;
-        // fall through: a label line is processed normally below
-      } else {
-        current.push(rt);
-        if (rt.endsWith(quoteClose)) quoteClose = null;
-        else if (current.length > MAX_QUOTE_LINES) {
-          current.length = 1;
-          quoteClose = null;
-          current = null;
-        }
-        continue;
-      }
-    }
     const line = raw
       .replace(/\*\*/g, "")
       .replace(/^[\s>*\-•]+/, "")
@@ -157,9 +133,6 @@ export function parseTaskDescription(description: string | null | undefined): Pa
       } else {
         current = [m[2]];
         values.set(key, current);
-        const v = m[2].trim();
-        const close = v.startsWith('"') ? '"' : v.startsWith("\u201c") ? "\u201d" : null;
-        quoteClose = close && !(v.length > 1 && v.endsWith(close)) ? close : null;
       }
       continue;
     }
@@ -167,9 +140,10 @@ export function parseTaskDescription(description: string | null | undefined): Pa
       current = null;
       continue;
     }
-    // Default-deny: an unlabelled line continues a value ONLY when indented
-    // (or inside an open quote, above). Flush-left lines are internal notes.
-    if (current && /^[ \t]+\S/.test(raw)) current.push(raw.trim());
+    // Default-deny: an unlabelled line continues a value ONLY when indented by
+    // a tab or 2+ spaces. Quotes are ordinary characters; flush-left lines are
+    // internal notes and end the value.
+    if (current && /^(\t| {2,})\S/.test(raw)) current.push(raw.trim());
     else current = null;
   }
 
