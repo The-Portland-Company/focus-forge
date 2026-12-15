@@ -146,7 +146,9 @@ test("match: no confident match means no mark (never a wrong passage)", () => {
   assert.deepEqual(mark([NOTES], ""), []);
   assert.deepEqual(mark([NOTES], null as any), []);
   assert.deepEqual(mark([""], "anything at all here"), []);
-  assert.deepEqual(mark(["- fix the budget export\n- fix the budget export"], "fix budget exports"), []);
+  // Two different lines tying exactly are ambiguous; identical lines (same note under two headings) are both genuine.
+  assert.deepEqual(mark(["- fix the budget export now\n- fix the budget export soon"], "fix budget exports"), []);
+  assert.deepEqual(mark(["- fix the budget export\n- fix the budget export"], "fix budget exports"), ["- fix the budget export", "- fix the budget export"]);
 });
 
 test("match: hostile wording cannot break or stall the matcher", () => {
