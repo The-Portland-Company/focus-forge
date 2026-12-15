@@ -1,11 +1,9 @@
 import { createHash } from "crypto";
-import type { ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { STATUS_LABEL, type ClientReport, type ReportTask } from "./build";
 
 /**
- * Server-only, static HTML. No client components, no script, no hydration.
- * All text is rendered as React text nodes (escaped); never raw HTML.
+ * Server-only static HTML built as an escaped string (Next forbids react-dom/server
+ * in route handlers). No script, no hydration. Every value goes through escapeHtml.
  */
 
 const MONTHS = [
@@ -47,10 +45,13 @@ export function linkify(text: string): Array<string | { href: string; label: str
       url = null;
     }
     // URL_RE only ever matches the https:// scheme, so no scheme check is needed.
-    if (!url || url.username || url.password) {
-      parts.push(raw);
+    if (!url) {
+      // Unparseable: drop it if it mentions a blocked domain at all.
+      if (!HIDDEN_DOMAINS.some((d) => raw.toLowerCase().includes(d))) parts.push(raw);
     } else if (isHiddenHost(url.hostname)) {
-      // dropped
+      // Blocked mailbox host (with or without userinfo): dropped from the text.
+    } else if (url.username || url.password) {
+      parts.push(raw.replace(/\/\/[^/@]*@/, "//")); // never link, never echo credentials
     } else {
       parts.push({ href: url.toString(), label: raw });
     }
@@ -59,20 +60,28 @@ export function linkify(text: string): Array<string | { href: string; label: str
   return parts;
 }
 
-function Text({ value }: { value: string }): ReactNode {
-  return (
-    <>
-      {linkify(value).map((p, i) =>
-        typeof p === "string" ? (
-          <span key={i}>{p}</span>
-        ) : (
-          <a key={i} href={p.href} rel="noopener noreferrer nofollow" target="_blank">
-            {p.label}
-          </a>
-        ),
-      )}
-    </>
-  );
+const ESC: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+/** Escapes text for both element content and double/single-quoted attributes. */
+export function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => ESC[c]);
+}
+
+/** Escaped text with safe https links; the only place an <a> is ever emitted. */
+function text(value: string): string {
+  return linkify(value)
+    .map((p) =>
+      typeof p === "string"
+        ? escapeHtml(p)
+        : `<a href="${escapeHtml(p.href)}" rel="noopener noreferrer nofollow" target="_blank">${escapeHtml(p.label)}</a>`,
+    )
+    .join("");
 }
 
 export const REPORT_CSS = `
@@ -104,99 +113,51 @@ footer{max-width:42rem;margin:0 auto;padding:1.5rem 1.25rem 2.5rem;color:#525252
 /** CSP style hash for the inline stylesheet, so style-src needs no 'unsafe-inline'. */
 export const REPORT_CSS_HASH = `sha256-${createHash("sha256").update(REPORT_CSS, "utf8").digest("base64")}`;
 
-function Item({ task }: { task: ReportTask }) {
+function item(task: ReportTask): string {
   const pct =
     task.percent !== null && task.status !== "done" && task.status !== "todo"
       ? ` (${task.percent}%)`
       : "";
   const asked = formatReportDate(task.askedOn);
+  const rows: string[] = [];
+  if (task.clientWording) rows.push(`<dt>What you asked</dt><dd><q>${text(task.clientWording)}</q></dd>`);
+  if (task.proof) rows.push(`<dt>What was done</dt><dd>${text(task.proof)}</dd>`);
+  if (task.blocker) rows.push(`<dt>Needs your answer</dt><dd>${text(task.blocker)}</dd>`);
   return (
-    <li className={`task s-${task.status}`}>
-      <h3>{task.title}</h3>
-      <p className="meta">
-        <span className="badge">{STATUS_LABEL[task.status]}{pct}</span>
-        {asked ? <span>Asked {asked}</span> : null}
-      </p>
-      <dl>
-        {task.clientWording ? (
-          <>
-            <dt>What you asked</dt>
-            <dd><q><Text value={task.clientWording} /></q></dd>
-          </>
-        ) : null}
-        {task.proof ? (
-          <>
-            <dt>What was done</dt>
-            <dd><Text value={task.proof} /></dd>
-          </>
-        ) : null}
-        {task.blocker ? (
-          <>
-            <dt>Needs your answer</dt>
-            <dd><Text value={task.blocker} /></dd>
-          </>
-        ) : null}
-      </dl>
-    </li>
-  );
-}
-
-function Page({ report }: { report: ClientReport }) {
-  const generated = formatReportDate(report.generatedOn);
-  return (
-    <html lang="en">
-      <head>
-        <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="robots" content="noindex, nofollow" />
-        <meta name="referrer" content="no-referrer" />
-        <title>{`${report.projectName} - report`}</title>
-        <style>{REPORT_CSS}</style>
-      </head>
-      <body>
-        <main>
-          <header>
-            <h1>{report.projectName}</h1>
-            <p className="meta">Report generated {generated}</p>
-            <p className="summary">
-              {report.done} of {report.total} complete
-            </p>
-          </header>
-
-          {report.needsAnswer.length > 0 ? (
-            <section className="ask" aria-labelledby="needs-answer">
-              <h2 id="needs-answer">Needs your answer</h2>
-              <ul>
-                {report.needsAnswer.map((t, i) => (
-                  <li key={i}>
-                    <strong>{t.title}</strong>
-                    <br />
-                    <Text value={t.blocker ?? ""} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          {report.groups.map((g, gi) => (
-            <section key={gi} aria-labelledby={`g${gi}`}>
-              <h2 id={`g${gi}`}>{g.goalName}</h2>
-              <ul>
-                {g.tasks.map((t, ti) => (
-                  <Item key={ti} task={t} />
-                ))}
-              </ul>
-            </section>
-          ))}
-
-          {report.groups.length === 0 ? <p>Nothing to report yet.</p> : null}
-        </main>
-        <footer>The Portland Company</footer>
-      </body>
-    </html>
+    `<li class="task s-${task.status}"><h3>${escapeHtml(task.title)}</h3>` +
+    `<p class="meta"><span class="badge">${escapeHtml(STATUS_LABEL[task.status])}${pct}</span>` +
+    `${asked ? `<span>Asked ${escapeHtml(asked)}</span>` : ""}</p>` +
+    `<dl>${rows.join("")}</dl></li>`
   );
 }
 
 export function renderReportHtml(report: ClientReport): string {
-  return `<!DOCTYPE html>${renderToStaticMarkup(<Page report={report} />)}`;
+  const generated = formatReportDate(report.generatedOn);
+  const ask =
+    report.needsAnswer.length > 0
+      ? `<section class="ask" aria-labelledby="needs-answer"><h2 id="needs-answer">Needs your answer</h2><ul>` +
+        report.needsAnswer
+          .map((t) => `<li><strong>${escapeHtml(t.title)}</strong><br>${text(t.blocker ?? "")}</li>`)
+          .join("") +
+        `</ul></section>`
+      : "";
+  const groups = report.groups
+    .map(
+      (g, gi) =>
+        `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
+          .map(item)
+          .join("")}</ul></section>`,
+    )
+    .join("");
+  return (
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">` +
+    `<title>${escapeHtml(`${report.projectName} - report`)}</title><style>${REPORT_CSS}</style></head>` +
+    `<body><main><header><h1>${escapeHtml(report.projectName)}</h1>` +
+    `<p class="meta">Report generated ${escapeHtml(generated)}</p>` +
+    `<p class="summary">${report.done} of ${report.total} complete</p></header>` +
+    `${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}</main>` +
+    `<footer>The Portland Company</footer></body></html>`
+  );
 }

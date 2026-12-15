@@ -37,7 +37,7 @@ test("only route.ts exists under app/report and it has no write verbs in source"
 });
 
 test("render source never uses dangerouslySetInnerHTML", () => {
-  const src = fs.readFileSync(path.join(process.cwd(), "lib", "client-report", "render.tsx"), "utf8");
+  const src = fs.readFileSync(path.join(process.cwd(), "lib", "client-report", "render.ts"), "utf8");
   assert.doesNotMatch(src, /dangerouslySetInnerHTML/);
 });
 
@@ -158,4 +158,19 @@ test("every 404 shares one body and header set", async () => {
   assert.equal(a.status, 404);
   for (const [k, v] of Object.entries(NOT_FOUND_HEADERS)) assert.equal(a.headers.get(k), v);
   assert.match(a.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
+});
+
+test("blocked-host urls are dropped from visible text, including with userinfo", () => {
+  for (const u of [
+    "https://x@mail.google.com/",
+    "https://user:pw@gmail.com./a",
+    "https://mail.google.com:badport/x",
+  ]) {
+    const parts = linkify(`see ${u} end`);
+    const joined = parts.map((p) => (typeof p === "string" ? p : p.label)).join("");
+    assert.doesNotMatch(joined, /mail\.google|gmail/i, u);
+  }
+  const ok = linkify("https://a:b@ok.test/p");
+  assert.ok(ok.every((p) => typeof p === "string"));
+  assert.doesNotMatch(ok.join(""), /a:b/);
 });

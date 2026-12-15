@@ -3,6 +3,7 @@ import { resolveReportLink } from "@/lib/client-report/token";
 import { loadClientReport } from "@/lib/client-report/build";
 import { renderReportHtml } from "@/lib/client-report/render";
 import { notFoundResponse } from "@/lib/client-report/not-found";
+import { clientIpFromHeaders } from "@/lib/client-report/client-ip";
 import { checkTokenRateLimit, rateLimitKey } from "@/lib/api/rate-limit";
 import { REPORT_HEADERS } from "@/lib/client-report/headers";
 
@@ -23,16 +24,16 @@ const notFound = () => notFoundResponse();
 // Per-IP, per-instance sliding window (same limiter helper as MCP/mobile).
 const RATE = { max: 30, windowMs: 60_000 };
 
-function clientIp(request: Request): string {
-  const fwd = request.headers.get("x-forwarded-for");
-  return (fwd?.split(",")[0] ?? request.headers.get("x-real-ip") ?? "unknown").trim().slice(0, 64);
-}
 
 export async function GET(
   request: Request,
   props: { params: Promise<{ token: string }> },
 ): Promise<Response> {
-  const limit = checkTokenRateLimit(rateLimitKey("client-report", clientIp(request)), RATE);
+  // No identifiable IP: skip per-IP limiting (a shared bucket could lock out everyone).
+  const ip = clientIpFromHeaders(request.headers);
+  const limit = ip
+    ? checkTokenRateLimit(rateLimitKey("client-report", ip), RATE)
+    : { allowed: true, retryAfterMs: 0 };
   if (!limit.allowed) {
     return notFoundResponse({
       status: 429,
