@@ -90,28 +90,69 @@ function decodeXml(s: string): string {
   });
 }
 
-/** document.xml to lines: one per paragraph, list items prefixed with "- ". */
+const MAX_XML_TOKENS = 200_000;
+const MAX_TEXT_CHARS = 400_000;
+
+/**
+ * document.xml to lines: one per paragraph, list items prefixed with "- ".
+ * A single forward scan (indexOf only, no backtracking regexes), so hostile
+ * input with thousands of unclosed tags costs time linear in its size, and a
+ * token cap bounds the work regardless.
+ */
 export function docxXmlToText(xml: string): string {
   const lines: string[] = [];
-  const paraRe = /<w:p[ >][\s\S]*?<\/w:p>|<w:p\/>/g;
-  let m: RegExpExecArray | null;
-  while ((m = paraRe.exec(xml))) {
-    const p = m[0];
-    const isList = /<w:numPr[ >\/]/.test(p);
-    let text = "";
-    const tokRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\s*\/>|<w:br\s*\/>|<w:cr\s*\/>/g;
-    let t: RegExpExecArray | null;
-    while ((t = tokRe.exec(p))) {
-      if (t[1] !== undefined) text += decodeXml(t[1]);
-      else text += t[0].startsWith("<w:tab") ? "\t" : " ";
-    }
-    text = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[ \t]+/g, " ").trim();
-    if (!text) {
+  let text = "";
+  let isList = false;
+  let inPara = false;
+  let total = 0;
+  const flush = () => {
+    const t = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[ \t]+/g, " ").trim();
+    if (!t) {
       if (lines.length && lines[lines.length - 1] !== "") lines.push("");
-      continue;
+    } else {
+      lines.push(isList ? `- ${t}` : t);
     }
-    lines.push(isList ? `- ${text}` : text);
+    text = "";
+    isList = false;
+    inPara = false;
+  };
+  let i = 0;
+  let tokens = 0;
+  while (i < xml.length && tokens < MAX_XML_TOKENS && total < MAX_TEXT_CHARS) {
+    const lt = xml.indexOf("<", i);
+    if (lt < 0) break;
+    const gt = xml.indexOf(">", lt + 1);
+    if (gt < 0) break;
+    tokens++;
+    i = gt + 1;
+    const head = xml.slice(lt + 1, Math.min(gt, lt + 24));
+    const selfClosing = xml.charCodeAt(gt - 1) === 47;
+    const name = /^[^\s/>]*/.exec(head)![0];
+    if (name === "w:p") {
+      if (inPara) flush();
+      if (selfClosing) {
+        flush();
+      } else {
+        inPara = true;
+      }
+    } else if (name === "/w:p") {
+      flush();
+    } else if (name === "w:numPr") {
+      isList = true;
+    } else if (name === "w:t" && !selfClosing) {
+      const end = xml.indexOf("</w:t>", i);
+      if (end < 0) break;
+      const piece = decodeXml(xml.slice(i, end));
+      text += piece;
+      total += piece.length;
+      i = end + 6;
+    } else if (name === "w:tab") {
+      text += "\t";
+    } else if (name === "w:br" || name === "w:cr") {
+      text += " ";
+    }
   }
+  if (inPara) flush();
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
