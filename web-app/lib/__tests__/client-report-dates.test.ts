@@ -84,3 +84,11 @@ test("requested falls back to the linked email's Los Angeles day when no request
   assert.equal(r.groups[0].tasks[0].requestedOn, "2026-12-12");
   assert.equal(r.emails[0].date, "2026-12-12");
 });
+
+test("Report generated uses the Los Angeles day (not UTC) and the same short format", async () => {
+  const { renderReportHtml } = await import("../client-report/render");
+  // 2026-12-16 03:30 UTC is still 15 Dec in Los Angeles.
+  const r = buildReport({ projectName: "P", goals: [], tasks: [], now: new Date("2026-12-16T03:30:00Z") });
+  assert.equal(r.generatedOn, "2026-12-15");
+  assert.match(renderReportHtml(r), /Report generated 15 Dec 2026/);
+});

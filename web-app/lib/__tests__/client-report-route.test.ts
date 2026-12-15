@@ -237,12 +237,24 @@ test("dates column: three dates in short format, dash when missing, request date
   assert.doesNotMatch(html, /What you asked[^<]*12 December/);
 });
 
-test("rows carry a needs-your-answer cell only when there is a blocker (no blank third column)", () => {
+test("every row shares one grid: the answer cell is always present (spacer when empty)", () => {
   const html = renderReportHtml(REPORT);
   const rows = html.match(/<li class="task[^"]*"[\s\S]*?<\/li>/g) ?? [];
   assert.equal(rows.length, 2);
-  assert.doesNotMatch(rows[0], /has-blk|Needs your answer/);
-  assert.match(rows[1], /has-blk/);
+  for (const r of rows) assert.equal((r.match(/<div class="cell/g) ?? []).length, 6, "six cells per row");
+  assert.match(rows[0], /class="cell spacer" aria-hidden="true"/);
+  assert.doesNotMatch(rows[0], /Needs your answer/);
   assert.match(rows[1], /Needs your answer/);
-  assert.doesNotMatch(rows[0], /<div class="cell"><\/div>/);
+  assert.doesNotMatch(html, /has-blk/);
+  assert.match(REPORT_CSS, /\.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.4fr\) minmax\(0,1\.4fr\) 11\.5rem minmax\(0,1fr\)/);
+});
+
+test("source-email back-links are a wrapping flex list with separators, never one nowrap run", () => {
+  const html = renderReportHtml(REPORT);
+  assert.match(html, /<ul class="backlist"><li><a href="#task-1">/);
+  assert.doesNotMatch(html, /<p class="back">/);
+  assert.match(REPORT_CSS, /\.backlist\{display:flex;flex-wrap:wrap;gap:/);
+  assert.match(REPORT_CSS, /\.backlist li\{min-width:0;max-width:100%;overflow-wrap:anywhere\}/);
+  assert.doesNotMatch(REPORT_CSS, /\.back a\{[^}]*nowrap/);
+  assert.match(REPORT_CSS, /main\{[^}]*min-width:0;overflow-wrap:anywhere/);
 });
