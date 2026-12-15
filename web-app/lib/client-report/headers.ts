@@ -1,0 +1,20 @@
+import { REPORT_CSS_HASH } from "./render";
+
+/** Headers for every response under /report/<token>, including the 404. */
+export const REPORT_HEADERS: Record<string, string> = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "private, no-store",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": [
+    "default-src 'none'",
+    `style-src '${REPORT_CSS_HASH}'`,
+    "img-src 'none'",
+    "script-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; "),
+};

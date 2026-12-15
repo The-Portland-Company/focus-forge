@@ -217,6 +217,16 @@ export async function middleware(request: NextRequest) {
     }
   }
 
+  // Public Client Report (/report/<token>, GET only). Gated by an unguessable
+  // token hashed + looked up inside the route; the route sets its own strict
+  // headers (CSP with frame-ancestors 'none', no-store, noindex), so the
+  // app-wide applySecurityHeaders() is deliberately NOT applied here: it would
+  // overwrite that CSP. Nothing else is loosened. Note the trailing slash, so
+  // this never matches other paths such as /reports.
+  if (pathname.startsWith("/report/")) {
+    return NextResponse.next();
+  }
+
   // Check if the route is public
   const isPublicRoute = publicRoutes.some((route) =>
     pathname.startsWith(route),
