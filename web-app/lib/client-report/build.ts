@@ -368,8 +368,9 @@ export function buildReport(input: {
     if (msg) {
       const use = emailUse.get(msg.id)!;
       use.tasks.push({ anchor, title: name });
-      if (t.goal_id && sourceBlocks.has(`g:${t.goal_id}`)) use.blocks.add(`g:${t.goal_id}`);
-      if (sourceBlocks.has(`t:${index}`)) use.blocks.add(`t:${index}`);
+      // A goal's block only goes on its own thread's emails; a task's block on the task's thread.
+      if (t.goal_id && sourceBlocks.has(`g:${t.goal_id}`) && goalThread.get(t.goal_id) === msg.threadId) use.blocks.add(`g:${t.goal_id}`);
+      if (sourceBlocks.has(`t:${index}`) && threadId === msg.threadId) use.blocks.add(`t:${index}`);
     }
 
     // Unknown goal ids (deleted goal) fall into "Other requests".
