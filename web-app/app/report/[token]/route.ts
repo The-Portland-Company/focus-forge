@@ -1,7 +1,9 @@
 import { getAdminClient } from "@/lib/supabase/admin";
 import { resolveReportLink } from "@/lib/client-report/token";
 import { loadClientReport } from "@/lib/client-report/build";
-import { NOT_FOUND_HTML, renderReportHtml } from "@/lib/client-report/render";
+import { renderReportHtml } from "@/lib/client-report/render";
+import { notFoundResponse } from "@/lib/client-report/not-found";
+import { checkTokenRateLimit, rateLimitKey } from "@/lib/api/rate-limit";
 import { REPORT_HEADERS } from "@/lib/client-report/headers";
 
 /**
@@ -15,15 +17,28 @@ import { REPORT_HEADERS } from "@/lib/client-report/headers";
  */
 export const dynamic = "force-dynamic";
 
-function notFound(): Response {
-  // One identical response for invalid, malformed, unknown, expired, revoked.
-  return new Response(NOT_FOUND_HTML, { status: 404, headers: REPORT_HEADERS });
+// One identical 404 for invalid, malformed, unknown, expired, revoked.
+const notFound = () => notFoundResponse();
+
+// Per-IP, per-instance sliding window (same limiter helper as MCP/mobile).
+const RATE = { max: 30, windowMs: 60_000 };
+
+function clientIp(request: Request): string {
+  const fwd = request.headers.get("x-forwarded-for");
+  return (fwd?.split(",")[0] ?? request.headers.get("x-real-ip") ?? "unknown").trim().slice(0, 64);
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   props: { params: Promise<{ token: string }> },
 ): Promise<Response> {
+  const limit = checkTokenRateLimit(rateLimitKey("client-report", clientIp(request)), RATE);
+  if (!limit.allowed) {
+    return notFoundResponse({
+      status: 429,
+      headers: { "Retry-After": String(Math.ceil(limit.retryAfterMs / 1000)) },
+    });
+  }
   try {
     const { token } = await props.params;
     const admin = getAdminClient();
@@ -47,6 +62,6 @@ export async function GET(
     });
   } catch (error) {
     console.error("Client report failed:", error instanceof Error ? error.message : "unknown");
-    return new Response(NOT_FOUND_HTML, { status: 503, headers: REPORT_HEADERS });
+    return notFoundResponse({ status: 503 });
   }
 }

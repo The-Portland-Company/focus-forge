@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { renderReportHtml, linkify, REPORT_CSS_HASH, REPORT_CSS } from "../client-report/render";
+import { renderReportHtml, linkify, isHiddenHost, REPORT_CSS_HASH, REPORT_CSS } from "../client-report/render";
 import { REPORT_HEADERS } from "../client-report/headers";
 import type { ClientReport } from "../client-report/build";
 import * as reportRoute from "../../app/report/[token]/route";
@@ -120,4 +120,42 @@ test("linkify drops the owner's mailbox and non-https urls", () => {
   const parts = linkify("a https://mail.google.com/x b http://x.test c https://ok.test/p.");
   const links = parts.filter((p) => typeof p !== "string");
   assert.deepEqual(links, [{ href: "https://ok.test/p", label: "https://ok.test/p" }]);
+});
+
+test("mailbox hosts are hidden after normalization and suffix matching", () => {
+  for (const h of [
+    "mail.google.com", "MAIL.GOOGLE.COM", "mail.google.com.", "mail.google.com..",
+    "gmail.com", "www.gmail.com", "googlemail.com", "googlemail.com.", "x.googlemail.com",
+  ]) {
+    assert.equal(isHiddenHost(h), true, h);
+  }
+  for (const h of ["example.com", "notgmail.com", "gmail.com.evil.test", "mail.google.com.evil.test", "google.com"]) {
+    assert.equal(isHiddenHost(h), false, h);
+  }
+  const text = "https://mail.google.com./mail/x https://googlemail.com/a https://GMAIL.com./b https://ok.test/";
+  const links = linkify(text).filter((p) => typeof p !== "string");
+  assert.deepEqual(links, [{ href: "https://ok.test/", label: "https://ok.test/" }]);
+  const html = renderReportHtml({
+    ...REPORT,
+    groups: [{ goalName: "g", tasks: [{ ...REPORT.groups[0].tasks[0], proof: text }] }],
+  });
+  assert.doesNotMatch(html, /mail\.google|googlemail|gmail/i);
+});
+
+test("revoke route keeps its project_id scoping (cannot revoke another project's link)", () => {
+  const src = fs.readFileSync(
+    path.join(process.cwd(), "app", "api", "projects", "[id]", "report-links", "[linkId]", "route.ts"),
+    "utf8",
+  );
+  assert.match(src, /\.eq\("id", linkId\)/);
+  assert.match(src, /\.eq\("project_id", projectId\)/);
+  assert.match(src, /requireProjectAdmin\(/);
+});
+
+test("every 404 shares one body and header set", async () => {
+  const { notFoundResponse, NOT_FOUND_HEADERS } = await import("../client-report/not-found");
+  const a = notFoundResponse();
+  assert.equal(a.status, 404);
+  for (const [k, v] of Object.entries(NOT_FOUND_HEADERS)) assert.equal(a.headers.get(k), v);
+  assert.match(a.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
 });

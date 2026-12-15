@@ -23,7 +23,13 @@ export function formatReportDate(iso: string | null): string {
 
 const URL_RE = /https:\/\/[^\s<>"')\]]+/gi;
 // The owner's mailbox must never be linked or shown publicly.
-const HIDDEN_HOSTS = new Set(["mail.google.com", "gmail.com", "www.gmail.com"]);
+const HIDDEN_DOMAINS = ["mail.google.com", "gmail.com", "googlemail.com"];
+
+/** Lowercase, strip trailing dots (FQDN form), then suffix-match each domain. */
+export function isHiddenHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  return HIDDEN_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
+}
 
 /** Splits text into plain strings and safe https links. Exported for tests. */
 export function linkify(text: string): Array<string | { href: string; label: string }> {
@@ -40,9 +46,10 @@ export function linkify(text: string): Array<string | { href: string; label: str
     } catch {
       url = null;
     }
-    if (!url || url.protocol !== "https:" || url.username || url.password) {
+    // URL_RE only ever matches the https:// scheme, so no scheme check is needed.
+    if (!url || url.username || url.password) {
       parts.push(raw);
-    } else if (HIDDEN_HOSTS.has(url.hostname.toLowerCase())) {
+    } else if (isHiddenHost(url.hostname)) {
       // dropped
     } else {
       parts.push({ href: url.toString(), label: raw });
@@ -193,6 +200,3 @@ function Page({ report }: { report: ClientReport }) {
 export function renderReportHtml(report: ClientReport): string {
   return `<!DOCTYPE html>${renderToStaticMarkup(<Page report={report} />)}`;
 }
-
-export const NOT_FOUND_HTML =
-  '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>Not found</title></head><body><p>Not found.</p></body></html>';

@@ -4,6 +4,7 @@ import { authenticate } from "@/src/vendor/tpc-auth/authenticate";
 import { refresh as refreshTokens } from "@/src/vendor/tpc-auth/oidc";
 import { TPC_CLIENT_ID, TPC_RESOURCE } from "@/src/vendor/tpc-auth/config";
 import type { AuthContext } from "@/src/vendor/tpc-auth/types";
+import { REPORT_PATH_RE, notFoundResponse } from "@/lib/client-report/not-found";
 import { getCanonicalRedirectUrl } from "@/lib/auth/canonical-host";
 
 // TPC Auth session cookies. Duplicated (not imported) from
@@ -223,8 +224,12 @@ export async function middleware(request: NextRequest) {
   // app-wide applySecurityHeaders() is deliberately NOT applied here: it would
   // overwrite that CSP. Nothing else is loosened. Note the trailing slash, so
   // this never matches other paths such as /reports.
+  // Only the exact /report/<one-segment> shape bypasses auth; any deeper
+  // /report/... path gets the same hardened 404 as an invalid token, never a
+  // login redirect and never the app-wide headers.
   if (pathname.startsWith("/report/")) {
-    return NextResponse.next();
+    if (REPORT_PATH_RE.test(pathname)) return NextResponse.next();
+    return notFoundResponse() as NextResponse;
   }
 
   // Check if the route is public
