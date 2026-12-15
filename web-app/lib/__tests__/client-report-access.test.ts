@@ -527,18 +527,18 @@ test("GET handler: scrubbing applies only to public links (public scrubbed; memb
 test("modal: CSS-only :target dialog, anchors only, no script, closeable by link and backdrop, print-safe", () => {
   const html = renderReportHtml(reportWith(false));
   assert.doesNotMatch(html, /<script|onclick|javascript:/i);
-  assert.match(html, /<a href="#ask-task-1" aria-haspopup="dialog">What you asked<\/a>/);
+  assert.match(html, /<a href="\?ask=1" aria-haspopup="dialog">What you asked<\/a>/);
   const m = /<div class="modal" id="ask-task-1" role="dialog" aria-modal="true" aria-labelledby="ask-task-1-t">([\s\S]*?)<\/div><\/div><\/div>/.exec(html);
   assert.ok(m, "modal present");
-  assert.match(m![0], /<a class="backdrop" href="#task-1" tabindex="-1" aria-hidden="true"><\/a>/);
-  assert.match(m![0], /<a class="close" href="#task-1">Close<\/a>/);
+  assert.match(m![0], /<a class="backdrop" href="\?#task-1" tabindex="-1" aria-hidden="true"><\/a>/);
+  assert.match(m![0], /<a class="close" href="\?#task-1">Close<\/a>/);
   assert.match(m![0], /<h2 id="ask-task-1-t">Mail from ann@client\.com<\/h2>/);
   assert.match(m![0], /Ann &middot; 12 December 2026/);
   assert.match(m![0], /class="mbody"/);
   // the bottom "Source emails" section remains as the fallback
   assert.match(html, /<h2 id="source-emails">Source emails<\/h2>/);
   assert.match(REPORT_CSS, /\.modal\{display:none;position:fixed/);
-  assert.match(REPORT_CSS, /\.modal:target\{display:flex\}/);
+  assert.match(REPORT_CSS, /\.modal:target,\.modal\.is-open\{display:flex\}/);
   assert.match(REPORT_CSS, /\.mbody\{[^}]*overflow:auto/);
   assert.match(REPORT_CSS, /@media print\{[\s\S]*\.modal\{display:none!important\}/);
   assert.match(REPORT_CSS, /a:focus-visible/);
@@ -644,4 +644,27 @@ test("migration: adds columns with a mode check, existing rows become members, R
   assert.match(sql, /for update/);
   assert.match(sql, /passcode_window_attempts >= 10/);
   assert.match(sql, /least\(interval '15 minutes'/);
+});
+
+test("sign-in redirect round trip keeps the validated modal query and nothing else", async () => {
+  const w = world("members");
+  const req = (q: string) => new Request(`https://forge.example.com/report/${w.token}${q}`);
+  const res = await handleReportGet(req("?done=7&proof=task-7.1&utm=x"), w.token, rdeps(w.admin));
+  assert.equal(res.headers.get("location"), `/auth/login?next=${encodeURIComponent(`/report/${w.token}?done=7&proof=task-7.1`)}`);
+  const ask = await handleReportGet(req("?ask=3"), w.token, rdeps(w.admin));
+  assert.equal(ask.headers.get("location"), `/auth/login?next=${encodeURIComponent(`/report/${w.token}?ask=3`)}`);
+  // hostile values never reach the return path, and it is always a same-origin /report/<token> path
+  for (const q of ["?done=//evil.example", "?done=%2F%2Fevil.example", "?ask=https://evil.example", "?done=1%0d%0aLocation:x", "?next=//evil.example&done=1x"]) {
+    const r = await handleReportGet(req(q), w.token, rdeps(w.admin));
+    const next = decodeURIComponent(new URL(r.headers.get("location")!, "https://forge.example.com").searchParams.get("next")!);
+    assert.equal(next, `/report/${w.token}`, q);
+  }
+});
+
+test("passcode page carries the validated modal query through the unlock form action", async () => {
+  const w = world("passcode");
+  const res = await handleReportGet(new Request(`https://forge.example.com/report/${w.token}?done=4&proof=task-4.2&x=<b>`), w.token, rdeps(w.admin));
+  const html = (await res.text()).replace(/<style>[\s\S]*?<\/style>/, "");
+  assert.match(html, new RegExp(`action="/report/${w.token}/unlock\\?done=4&amp;proof=task-4\\.2"`));
+  assert.doesNotMatch(html, /<b>|utm|[?&;]x=/);
 });

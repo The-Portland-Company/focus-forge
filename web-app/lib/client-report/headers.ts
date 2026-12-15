@@ -12,7 +12,8 @@ export const REPORT_HEADERS: Record<string, string> = {
   "Content-Security-Policy": [
     "default-src 'none'",
     `style-src '${REPORT_CSS_HASH}'`,
-    "img-src 'none'",
+    // Proof images come only from Snap Shoot Share. Agent Swarm images are links, so its host is not listed.
+    `img-src ${SSS_ORIGIN}`,
     // Proof videos play in Snap Shoot Share's own embed; no other origin may be framed.
     `frame-src ${SSS_ORIGIN}`,
     "script-src 'none'",
@@ -27,5 +28,6 @@ export const PASSCODE_HEADERS: Record<string, string> = {
   ...REPORT_HEADERS,
   "Content-Security-Policy": REPORT_HEADERS["Content-Security-Policy"]
     .replace("form-action 'none'", "form-action 'self'")
-    .replace(`frame-src ${SSS_ORIGIN}; `, ""), // the passcode page has no frames
+    .replace(`frame-src ${SSS_ORIGIN}; `, "") // the passcode page has no frames
+    .replace(`img-src ${SSS_ORIGIN}`, "img-src 'none'"), // ...and no images
 };
