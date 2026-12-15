@@ -547,7 +547,7 @@ test("modal: CSS-only :target dialog, anchors only, no script, closeable by link
 
 test("modal: a message too large for the duplication budget falls back to a link to the bottom section", () => {
   const big = reportWith(false);
-  big.emails[0].body = "x".repeat(1_600_000);
+  big.emails[0].sections[0].text = "x".repeat(1_600_000);
   const html = renderReportHtml(big);
   assert.doesNotMatch(html, /class="modal"/);
   assert.match(html, /href="#email-[0-9a-f]{8}">What you asked/);

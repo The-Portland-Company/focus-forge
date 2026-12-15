@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { getProjectOrgIds, getProjectOrgIdsMap } from "@/lib/db/project-orgs";
 import { laDay } from "./dates";
-import { parseGoalThreadId, parseTaskDescription, taskNumberFromTitle } from "./parse";
+import { parseSourceText, parseGoalThreadId, parseTaskDescription, taskNumberFromTitle } from "./parse";
 
 export type ReportStatus = "done" | "in_progress" | "waiting" | "todo";
 
@@ -42,8 +42,29 @@ export interface ReportEmail {
   date: string | null;
   /** Display name only, never an address. */
   sender: string;
+  /** The client's message text (first section). */
   body: string;
+  /** Message body, then each text-bearing attachment / attached-notes block, in order. */
+  sections: EmailSection[];
+  /** Attachments of this message that are listed by filename only (not shown). */
+  listedAttachments: string[];
   tasks: Array<{ anchor: string; title: string }>;
+}
+
+export interface EmailSection {
+  kind: "body" | "attachment" | "notes";
+  /** Filename or notes title; null for the message body. */
+  heading: string | null;
+  text: string;
+}
+
+/** Whitelisted attachment facts for one message. Never bytes, urls, ids or cids. */
+export interface EmailAttachmentInput {
+  filename: string | null;
+  contentType: string | null;
+  size: number;
+  /** Plain text extracted at ingestion, when Forge has it. */
+  text?: string | null;
 }
 
 export interface ClientReport {
@@ -81,6 +102,7 @@ export interface EmailSourceMessage {
   bodyHtml?: string | null;
   at: string | null; // ISO timestamp
   sender: string | null;
+  attachments?: EmailAttachmentInput[];
 }
 
 const MAX_TITLE = 200;
@@ -105,6 +127,25 @@ const PHONE_RE = /\+?\(?\d[\d\s().-]{8,}\d/g;
 export const MAX_EMAIL_BODY = 20000;
 export const MAX_EMAILS = 50;
 const MAX_RAW_BODY = 200000;
+export const MAX_ATTACHMENT_TEXT = 40000;
+export const MAX_EMAIL_TOTAL = 120000;
+export const MAX_ATTACHMENTS = 20;
+
+/** Plain attachment/notes text: control characters out; public links also lose addresses and phone numbers. */
+export function scrubPlainText(raw: string | null | undefined, scrub: boolean): string {
+  const lines = String(raw ?? "")
+    .slice(0, MAX_RAW_BODY)
+    .split(/\r\n|\r|\n/)
+    .map((l) => l.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ""))
+    .filter((l) => !scrub || !(PO_BOX_RE.test(l.trim()) || STREET_RE.test(l.trim()) || CITY_STATE_ZIP_RE.test(l)));
+  let out = lines.join("\n");
+  if (scrub) {
+    out = out
+      .replace(EMAIL_RE, "[email hidden]")
+      .replace(PHONE_RE, (m) => (m.replace(/\D/g, "").length >= 10 ? "[phone hidden]" : m));
+  }
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "\u2019", lsquo: "\u2018",
@@ -230,6 +271,22 @@ export function buildReport(input: {
     goalOrder.push(g.id);
   }
 
+  // Interim "Source text:" blocks (goal first, then tasks), first one per thread wins.
+  const sourceText = new Map<string, { title: string | null; text: string }>();
+  for (const g of input.goals) {
+    const t = goalThread.get(g.id);
+    const st = t ? parseSourceText(g.description) : null;
+    if (t && st && !sourceText.has(t)) sourceText.set(t, st);
+  }
+  for (const t of input.tasks) {
+    if (t.parent_id) continue;
+    const parsed = parseTaskDescription(t.description);
+    if (!parsed.isClientRequest) continue;
+    const th = parsed.threadId ?? (t.goal_id ? goalThread.get(t.goal_id) ?? null : null);
+    const st = th ? parseSourceText(t.description) : null;
+    if (th && st && !sourceText.has(th)) sourceText.set(th, st);
+  }
+
   const messagesByThread = new Map<string, EmailSourceMessage[]>();
   for (const m of input.emailMessages ?? []) {
     const list = messagesByThread.get(m.threadId) ?? [];
@@ -341,14 +398,41 @@ export function buildReport(input: {
   }
   const emails: ReportEmail[] = sortedUse
     .slice(0, MAX_EMAILS)
-    .map(({ msg, anchor, tasks }) => ({
-      anchor,
-      subject: scrubLine(msg.subject, 200, scrub) || "(no subject)",
-      date: laDay(msg.at),
-      sender: scrubLine(msg.sender, 80, scrub) || "Client",
-      body: bodyOf(msg) ?? "",
-      tasks,
-    }));
+    .map(({ msg, anchor, tasks }) => {
+      const body = bodyOf(msg) ?? "";
+      const sections: EmailSection[] = [{ kind: "body", heading: null, text: body }];
+      const listed: string[] = [];
+      let total = body.length;
+      let haveAttachmentText = false;
+      for (const a of (msg.attachments ?? []).slice(0, MAX_ATTACHMENTS)) {
+        const name = scrubLine(a.filename, 120, scrub) || "attachment";
+        const text = a.text ? scrubPlainText(a.text.slice(0, MAX_ATTACHMENT_TEXT), scrub) : "";
+        if (text && total + text.length <= MAX_EMAIL_TOTAL) {
+          sections.push({ kind: "attachment", heading: name, text });
+          total += text.length;
+          haveAttachmentText = true;
+        } else {
+          listed.push(name);
+        }
+      }
+      const notes = sourceText.get(msg.threadId);
+      if (notes && !haveAttachmentText) {
+        const text = scrubPlainText(notes.text, scrub);
+        if (text && total + text.length <= MAX_EMAIL_TOTAL) {
+          sections.push({ kind: "notes", heading: scrubLine(notes.title, 120, scrub) || "Attached notes", text });
+        }
+      }
+      return {
+        anchor,
+        subject: scrubLine(msg.subject, 200, scrub) || "(no subject)",
+        date: laDay(msg.at),
+        sender: scrubLine(msg.sender, 80, scrub) || "Client",
+        body,
+        sections,
+        listedAttachments: listed,
+        tasks,
+      };
+    });
 
   const all = groups.flatMap((g) => g.tasks);
   const pos = new Map(all.map((t, i) => [t.anchor, i]));
@@ -362,6 +446,27 @@ export function buildReport(input: {
     groups,
     emails,
   };
+}
+
+/**
+ * metadata_json also holds addresses and headers, so ONLY these attachment
+ * facts leave this function. Inline/related parts are skipped (as in the app).
+ */
+export function attachmentsFromMetadata(meta: unknown): EmailAttachmentInput[] {
+  const list = (meta as any)?.attachments;
+  if (!Array.isArray(list)) return [];
+  const out: EmailAttachmentInput[] = [];
+  for (const a of list.slice(0, MAX_ATTACHMENTS)) {
+    if (!a || typeof a !== "object") continue;
+    if (a.related || (a.contentDisposition === "inline" && a.cid)) continue;
+    out.push({
+      filename: typeof a.filename === "string" ? a.filename.slice(0, 200) : null,
+      contentType: typeof a.contentType === "string" ? a.contentType.slice(0, 100) : null,
+      size: Number.isFinite(Number(a.size)) ? Number(a.size) : 0,
+      text: typeof a.extracted_text === "string" ? a.extracted_text.slice(0, MAX_ATTACHMENT_TEXT) : null,
+    });
+  }
+  return out;
 }
 
 type Client = any; // service-role client
@@ -513,7 +618,7 @@ export async function loadClientReport(
     // is hit the newest are the ones omitted (deterministic).
     const { data: msgs, error: mErr } = await admin
       .from("email_messages")
-      .select("id,thread_id,subject,body_text,body_html,sent_at,received_at,created_at")
+      .select("id,thread_id,subject,body_text,body_html,sent_at,received_at,created_at,attachments:metadata_json->attachments")
       .in("thread_id", threadIds)
       .eq("direction", "inbound")
       .order("created_at", { ascending: true })
@@ -539,6 +644,7 @@ export async function loadClientReport(
       bodyHtml: r.body_html ?? null,
       at: r.sent_at ?? r.received_at ?? r.created_at ?? null,
       sender: names.get(r.id) ?? null,
+      attachments: attachmentsFromMetadata({ attachments: r.attachments }),
     }));
   }
 
