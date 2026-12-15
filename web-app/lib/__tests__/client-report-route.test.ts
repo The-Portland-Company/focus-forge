@@ -58,11 +58,23 @@ const REPORT: ClientReport = {
   total: 2,
   done: 1,
   needsAnswer: [],
+  emails: [
+    {
+      anchor: "email-abcd1234",
+      subject: "Re: <b>Notes</b>",
+      date: "2026-12-12",
+      sender: "Ricky <script>x</script>",
+      body: "Hi <img src=x onerror=alert(1)> & \"quotes\"\nsecond line",
+      tasks: [{ anchor: "task-1", title: "<img src=x onerror=alert(1)>" }],
+    },
+  ],
   groups: [
     {
       goalName: "Goal <b>x</b>",
       tasks: [
         {
+          anchor: "task-1",
+          emailAnchor: "email-abcd1234",
           title: "<img src=x onerror=alert(1)>",
           status: "done",
           percent: null,
@@ -72,6 +84,8 @@ const REPORT: ClientReport = {
           blocker: null,
         },
         {
+          anchor: "task-2",
+          emailAnchor: null,
           title: "Blocked",
           status: "waiting",
           percent: 50,
@@ -93,10 +107,10 @@ test("all task text is escaped and only https links are rendered, with safe rel"
   assert.doesNotMatch(html, /<img/i);
   assert.doesNotMatch(html, /<b>x/);
   assert.match(html, /&lt;script&gt;/);
-  const anchors = html.match(/<a [^>]*>/g) ?? [];
-  assert.equal(anchors.length, 1);
-  assert.match(anchors[0], /href="https:\/\/example\.com\/a\?b=1&amp;c=2"/);
-  assert.match(anchors[0], /rel="noopener noreferrer nofollow"/);
+  const web = (html.match(/<a [^>]*>/g) ?? []).filter((a) => /href="https?:/.test(a));
+  assert.equal(web.length, 1);
+  assert.match(web[0], /href="https:\/\/example\.com\/a\?b=1&amp;c=2"/);
+  assert.match(web[0], /rel="noopener noreferrer nofollow"/);
   assert.doesNotMatch(html, /href="http:/);
   assert.doesNotMatch(html, /href="javascript:/);
   assert.doesNotMatch(html, /mail\.google\.com/);
@@ -105,6 +119,20 @@ test("all task text is escaped and only https links are rendered, with safe rel"
   assert.match(html, /Waiting on you/);
   assert.match(html, /The Portland Company/);
   assert.doesNotMatch(html, /<script|<link|<iframe|<form/i);
+  assert.doesNotMatch(html, /<b>Notes|<img/i);
+  assert.doesNotMatch(html, /\sstyle="/i); // CSP forbids inline style attributes
+});
+
+test("email body is escaped plain text and wrapped in email_off; anchors link both ways", () => {
+  const html = renderReportHtml(REPORT);
+  assert.match(html, /<!--email_off-->[\s\S]*<!--\/email_off-->/);
+  assert.match(html, /Hi &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;quotes&quot;/);
+  assert.match(html, /id="email-abcd1234"/);
+  assert.match(html, /href="#email-abcd1234"/); // task -> email
+  assert.match(html, /id="task-1"/);
+  assert.match(html, /href="#task-1"/); // title, what was done, email back-link
+  assert.doesNotMatch(html, /href="https?:\/\/mail\.google/);
+  assert.doesNotMatch(html, /\[email protected\]/);
 });
 
 test("inline stylesheet is unmodified by escaping so the CSP hash matches", async () => {

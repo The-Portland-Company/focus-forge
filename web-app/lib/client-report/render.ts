@@ -2,8 +2,10 @@ import { createHash } from "crypto";
 import { STATUS_LABEL, type ClientReport, type ReportTask } from "./build";
 
 /**
- * Server-only static HTML built as an escaped string (Next forbids react-dom/server
- * in route handlers). No script, no hydration. Every value goes through escapeHtml.
+ * Server-only static HTML built as an escaped string (Next forbids
+ * react-dom/server in route handlers). No script, no hydration, no inline
+ * style attributes (the CSP only allows the one hashed stylesheet). Every
+ * value goes through escapeHtml.
  */
 
 const MONTHS = [
@@ -12,7 +14,7 @@ const MONTHS = [
 ];
 
 export function formatReportDate(iso: string | null): string {
-  const m = iso ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
+  const m = iso ? /^(\d{4})-(\d{2})-(\d{2})/.exec(iso) : null;
   if (!m) return "";
   const month = MONTHS[Number(m[2]) - 1];
   if (!month) return "";
@@ -68,12 +70,12 @@ const ESC: Record<string, string> = {
   "'": "&#39;",
 };
 
-/** Escapes text for both element content and double/single-quoted attributes. */
+/** Escapes text for both element content and quoted attributes. */
 export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => ESC[c]);
 }
 
-/** Escaped text with safe https links; the only place an <a> is ever emitted. */
+/** Escaped text with safe https links; the only place a web <a> is ever emitted. */
 function text(value: string): string {
   return linkify(value)
     .map((p) =>
@@ -84,50 +86,122 @@ function text(value: string): string {
     .join("");
 }
 
+/** Anchor ids are generated server-side; still validated before use in id/href. */
+function anchorId(value: string): string {
+  return /^[a-z0-9-]{1,64}$/.test(value) ? value : "x";
+}
+
+/*
+ * Tokens come from the app: app/globals.css `.dark` (background 240 10% 3.9%,
+ * foreground 0 0% 98%, secondary/muted/border 240 3.7% 15.9%, muted-foreground
+ * 240 5% 64.9%, --radius 0.5rem), the neutral-dark theme accent #e4e4e7, the
+ * zinc-900 card surface, and the Inter font stack of app/layout.tsx. The app
+ * default theme is neutral-dark, so this page is dark by default.
+ */
 export const REPORT_CSS = `
+:root{color-scheme:dark;--background:#09090b;--foreground:#fafafa;--card:#18181b;--muted:#27272a;--border:#27272a;--muted-foreground:#a1a1aa;--accent:#e4e4e7;--radius:.5rem;--ask:#1e293b;--ask-edge:#60a5fa;--done:#14231a;--done-edge:#4ade80;--need:#2a1608;--need-edge:#fb923c}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:#fff;color:#1a1a1a;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
-main{max-width:42rem;margin:0 auto;padding:2rem 1.25rem 1rem}
-h1{font-size:1.6rem;line-height:1.25;margin:0 0 .25rem}
-h2{font-size:1.05rem;margin:2.25rem 0 .5rem;padding-bottom:.35rem;border-bottom:1px solid #d4d4d4}
-.meta{margin:0;color:#525252;font-size:.9rem}
-.summary{margin:1rem 0 0;font-size:1.05rem;font-weight:600}
-.ask{margin:1.75rem 0 0;padding:.9rem 1rem;border:2px solid #1a1a1a;border-radius:.4rem}
-.ask h2{margin:0 0 .5rem;padding:0;border:0}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+main{width:100%;padding:1.5rem clamp(1rem,3vw,2.5rem) 1rem}
+a{color:var(--accent);text-underline-offset:2px}
+a:hover{text-decoration:none}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+.brand{display:flex;align-items:center;gap:.6rem;color:var(--muted-foreground);font-size:.85rem;font-weight:600}
+.brand svg{width:1.5rem;height:1.5rem}
+h1{font-size:clamp(1.5rem,3vw,2rem);line-height:1.2;margin:1rem 0 .25rem;letter-spacing:-.01em}
+.meta{margin:0;color:var(--muted-foreground);font-size:.875rem}
+.summary{margin:1.25rem 0 0;display:grid;gap:.5rem;max-width:40rem}
+.summary strong{font-size:1.05rem}
+progress{appearance:none;-webkit-appearance:none;width:100%;height:.6rem;border:0;border-radius:99px;overflow:hidden;background:var(--muted);color:var(--done-edge)}
+progress::-webkit-progress-bar{background:var(--muted)}
+progress::-webkit-progress-value{background:var(--done-edge);border-radius:99px}
+progress::-moz-progress-bar{background:var(--done-edge);border-radius:99px}
+h2{font-size:1.1rem;margin:2.25rem 0 .75rem;padding-bottom:.5rem;border-bottom:1px solid var(--border)}
 ul{list-style:none;margin:0;padding:0}
-li.task{padding:1rem 0;border-bottom:1px solid #e5e5e5}
-li.task:last-child{border-bottom:0}
-h3{font-size:1rem;margin:0 0 .25rem}
-.badge{display:inline-block;font-size:.8rem;font-weight:600;padding:.05rem .5rem;border:1px solid #1a1a1a;border-radius:99px;margin-right:.5rem}
-.s-done .badge{background:#1a1a1a;color:#fff}
-.s-waiting .badge{background:#fff3c4;border-color:#7a5b00;color:#4d3900}
-dl{margin:.5rem 0 0}
-dt{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;color:#525252;margin-top:.5rem}
-dd{margin:0;overflow-wrap:anywhere}
-a{color:#0b4fb3;text-decoration:underline}
-footer{max-width:42rem;margin:0 auto;padding:1.5rem 1.25rem 2.5rem;color:#525252;font-size:.8rem}
-@media print{main{padding-top:0}.ask{break-inside:avoid}li.task{break-inside:avoid}a{color:#000}}
+.need{margin:1.75rem 0 0;padding:1rem 1.25rem;background:var(--need);border:1px solid var(--need-edge);border-left-width:6px;border-radius:var(--radius)}
+.need h2{margin:0 0 .5rem;padding:0;border:0;color:var(--need-edge)}
+.need li{padding:.4rem 0;white-space:pre-line;overflow-wrap:anywhere}
+.task{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem;padding:1rem;margin:0 0 .6rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);scroll-margin-top:1rem}
+.task:target,.email:target{outline:2px solid var(--accent)}
+.cell{min-width:0;overflow-wrap:anywhere;white-space:pre-line}
+.lab{display:block;margin:0 0 .25rem;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);white-space:normal}
+.lab a{color:inherit}
+h3{font-size:1rem;line-height:1.35;margin:0;white-space:normal}
+h3 a{color:var(--foreground);text-decoration:none}
+h3 a:hover{text-decoration:underline}
+.num{color:var(--muted-foreground);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:.35rem;padding:.15rem .6rem;border-radius:99px;font-size:.78rem;font-weight:600;border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground);white-space:nowrap}
+.pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor}
+.s-done .pill{background:#052e16;border-color:#166534;color:#4ade80}
+.s-in_progress .pill{background:#2e2106;border-color:#854d0e;color:#fbbf24}
+.s-waiting .pill{background:#2e1306;border-color:#9a3412;color:#fb923c}
+.task progress{height:.35rem;margin-top:.5rem;color:#fbbf24}
+.s-in_progress progress::-webkit-progress-value{background:#fbbf24}
+.s-in_progress progress::-moz-progress-bar{background:#fbbf24}
+.s-waiting progress::-webkit-progress-value{background:#fb923c}
+.s-waiting progress::-moz-progress-bar{background:#fb923c}
+.asked,.did,.blk{padding:.6rem .8rem;border-radius:var(--radius);border-left:4px solid}
+.asked{background:var(--ask);border-color:var(--ask-edge)}
+.asked q{quotes:"\\201C" "\\201D";font-style:italic}
+.did{background:var(--done);border-color:var(--done-edge)}
+.blk{background:var(--need);border-color:var(--need-edge)}
+.empty{color:var(--muted-foreground)}
+.emails h2{margin-top:3rem}
+.email{margin:0 0 1rem;padding:1rem 1.25rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);scroll-margin-top:1rem}
+.email h3{margin-bottom:.15rem}
+.email .body{margin:.75rem 0;padding:.75rem 1rem;background:var(--ask);border-left:4px solid var(--ask-edge);border-radius:var(--radius);white-space:pre-wrap;overflow-wrap:anywhere}
+.email .back{margin:.5rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
+.email .back a{margin-right:.75rem;white-space:nowrap}
+footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground);font-size:.8rem}
+@media (min-width:64rem){
+.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) minmax(0,1fr);align-items:start;gap:1rem}
+.task>.cell.pillcell{padding-top:.1rem}
+}
+@media print{
+:root{color-scheme:light;--background:#fff;--foreground:#111;--card:#fff;--muted:#e4e4e7;--border:#d4d4d8;--muted-foreground:#52525b;--accent:#111;--ask:#eff6ff;--ask-edge:#2563eb;--done:#f0fdf4;--done-edge:#16a34a;--need:#fff7ed;--need-edge:#c2410c}
+body{background:#fff}
+.task,.email,.need{break-inside:avoid}
+a{color:#111}
+}
 `;
 
 /** CSP style hash for the inline stylesheet, so style-src needs no 'unsafe-inline'. */
 export const REPORT_CSS_HASH = `sha256-${createHash("sha256").update(REPORT_CSS, "utf8").digest("base64")}`;
 
+const LOGO_SVG =
+  '<svg viewBox="0 0 128 128" aria-hidden="true" focusable="false"><rect width="128" height="128" rx="28" fill="#15171c"/><g stroke="#c084fc" stroke-width="6.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M30 58h32l13-10h15v10h7"/><path d="M36 58v9h52v-9"/><path d="M52 67v9h24v-9"/><path d="M54 76h20l5 12H49z"/></g></svg>';
+
+function splitNumber(title: string): { num: string; rest: string } {
+  const m = /^(#\d+)\s*(.*)$/.exec(title);
+  return m ? { num: m[1], rest: m[2] } : { num: "", rest: title };
+}
+
 function item(task: ReportTask): string {
-  const pct =
-    task.percent !== null && task.status !== "done" && task.status !== "todo"
-      ? ` (${task.percent}%)`
-      : "";
+  const a = anchorId(task.anchor);
+  const { num, rest } = splitNumber(task.title);
+  const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
   const asked = formatReportDate(task.askedOn);
-  const rows: string[] = [];
-  if (task.clientWording) rows.push(`<dt>What you asked</dt><dd><q>${text(task.clientWording)}</q></dd>`);
-  if (task.proof) rows.push(`<dt>What was done</dt><dd>${text(task.proof)}</dd>`);
-  if (task.blocker) rows.push(`<dt>Needs your answer</dt><dd>${text(task.blocker)}</dd>`);
+
+  const askedLabel = task.emailAnchor
+    ? `<a href="#${anchorId(task.emailAnchor)}">What you asked</a> (see email)`
+    : "What you asked";
+  const askedCell = task.clientWording
+    ? `<div class="cell"><span class="lab">${askedLabel}${asked ? ` &middot; ${escapeHtml(asked)}` : ""}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
+    : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
+  const didCell = task.proof
+    ? `<div class="cell"><span class="lab"><a href="#${a}">What was done</a></span><div class="did">${text(task.proof)}</div></div>`
+    : `<div class="cell"><span class="lab">What was done</span><div class="empty">Not yet</div></div>`;
+  const blkCell = task.blocker
+    ? `<div class="cell"><span class="lab">Needs your answer</span><div class="blk">${text(task.blocker)}</div></div>`
+    : `<div class="cell"></div>`;
+
   return (
-    `<li class="task s-${task.status}"><h3>${escapeHtml(task.title)}</h3>` +
-    `<p class="meta"><span class="badge">${escapeHtml(STATUS_LABEL[task.status])}${pct}</span>` +
-    `${asked ? `<span>Asked ${escapeHtml(asked)}</span>` : ""}</p>` +
-    `<dl>${rows.join("")}</dl></li>`
+    `<li class="task s-${task.status}" id="${a}">` +
+    `<div class="cell"><h3><a href="#${a}">${num ? `<span class="num">${escapeHtml(num)}</span> ` : ""}${escapeHtml(rest)}</a></h3></div>` +
+    `<div class="cell pillcell"><span class="pill">${escapeHtml(STATUS_LABEL[task.status])}${showBar ? ` ${task.percent}%` : ""}</span>` +
+    `${showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : ""}</div>` +
+    `${askedCell}${didCell}${blkCell}</li>`
   );
 }
 
@@ -135,9 +209,12 @@ export function renderReportHtml(report: ClientReport): string {
   const generated = formatReportDate(report.generatedOn);
   const ask =
     report.needsAnswer.length > 0
-      ? `<section class="ask" aria-labelledby="needs-answer"><h2 id="needs-answer">Needs your answer</h2><ul>` +
+      ? `<section class="need" aria-labelledby="needs-answer"><h2 id="needs-answer">Needs your answer</h2><ul>` +
         report.needsAnswer
-          .map((t) => `<li><strong>${escapeHtml(t.title)}</strong><br>${text(t.blocker ?? "")}</li>`)
+          .map(
+            (t) =>
+              `<li><strong><a href="#${anchorId(t.anchor)}">${escapeHtml(t.title)}</a></strong><br>${text(t.blocker ?? "")}</li>`,
+          )
           .join("") +
         `</ul></section>`
       : "";
@@ -149,15 +226,39 @@ export function renderReportHtml(report: ClientReport): string {
           .join("")}</ul></section>`,
     )
     .join("");
+  const emails =
+    report.emails.length > 0
+      ? `<section class="emails" aria-labelledby="source-emails"><h2 id="source-emails">Source emails</h2>` +
+        report.emails
+          .map((e) => {
+            const date = formatReportDate(e.date);
+            return (
+              `<article class="email" id="${anchorId(e.anchor)}"><h3>${escapeHtml(e.subject)}</h3>` +
+              `<p class="meta">${escapeHtml(e.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
+              `<div class="body">${escapeHtml(e.body)}</div>` +
+              `<p class="back">Requests from this email: ${e.tasks
+                .map((t) => `<a href="#${anchorId(t.anchor)}">${escapeHtml(t.title)}</a>`)
+                .join("")}</p></article>`
+            );
+          })
+          .join("") +
+        `</section>`
+      : "";
+  // email_off stops Cloudflare rewriting anything address-like to "[email
+  // protected]" (and injecting its decode script). Addresses are already
+  // scrubbed from every email body, so there is nothing for it to rewrite.
   return (
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta name="color-scheme" content="dark light">` +
     `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">` +
     `<title>${escapeHtml(`${report.projectName} - report`)}</title><style>${REPORT_CSS}</style></head>` +
-    `<body><main><header><h1>${escapeHtml(report.projectName)}</h1>` +
+    `<body><!--email_off--><main><header><div class="brand">${LOGO_SVG}<span>Focus: Forge</span></div>` +
+    `<h1>${escapeHtml(report.projectName)}</h1>` +
     `<p class="meta">Report generated ${escapeHtml(generated)}</p>` +
-    `<p class="summary">${report.done} of ${report.total} complete</p></header>` +
-    `${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}</main>` +
+    `<div class="summary"><strong>${report.done} of ${report.total} complete</strong>` +
+    `<progress max="${Math.max(report.total, 1)}" value="${report.done}" aria-label="${report.done} of ${report.total} complete"></progress></div></header>` +
+    `${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}${emails}</main><!--/email_off-->` +
     `<footer>The Portland Company</footer></body></html>`
   );
 }
