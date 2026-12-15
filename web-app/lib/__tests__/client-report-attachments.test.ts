@@ -317,3 +317,34 @@ test("authorization parity: attachment text is only reachable through an authori
   const noCreator = await loadClientReport(db, P, { createdBy: null, canReadThread: async () => true, scrub: false });
   assert.doesNotMatch(renderReportHtml(noCreator!), /secret attachment text/);
 });
+
+test("two goals sharing one thread: each email shows only its own goal's Source text, never the other's", () => {
+  const r = buildReport({
+    projectName: "P", scrub: false, now: new Date("2026-12-20T12:00:00Z"),
+    goals: [
+      { id: "g1", name: "First batch", description: `Forge thread: ${T}\nSource text: First notes.docx\n  Shelving\n  - Labels fade after a month\n  - Add a bigger font for the sign by the door` },
+      { id: "g2", name: "Second batch", description: `Forge thread: ${T}\nSource text: Second notes.docx\n  Desk\n  - The stamp counter resets itself overnight\n  - Show the closing time in the footer` },
+    ],
+    tasks: [
+      { name: "#1 Labels", completed: false, goal_id: "g1", parent_id: null, created_at: "2026-12-12T00:00:00Z", completed_at: null, description: `REQUEST #1 (R, 2026-12-12)\nClient wording: "Labels fade after a month"` },
+      { name: "#2 Stamp", completed: false, goal_id: "g2", parent_id: null, created_at: "2026-12-14T00:00:00Z", completed_at: null, description: `REQUEST #2 (R, 2026-12-14)\nClient wording: "The stamp counter resets itself overnight"` },
+    ],
+    emailMessages: [
+      { id: "m1", threadId: T, subject: "Notes", body: "First email", at: "2026-12-12T20:00:00Z", sender: "Ann" },
+      { id: "m2", threadId: T, subject: "Re: Notes", body: "Second email", at: "2026-12-14T20:00:00Z", sender: "Ann" },
+      { id: "m3", threadId: T, subject: "Re: Re: Notes", body: "Unrelated third", at: "2026-12-13T20:00:00Z", sender: "Ann" },
+    ],
+  });
+  const t1 = r.groups[0].tasks[0], t2 = r.groups[1].tasks[0];
+  const e1 = r.emails.find((e) => e.anchor === t1.emailAnchor)!;
+  const e2 = r.emails.find((e) => e.anchor === t2.emailAnchor)!;
+  assert.notEqual(e1.anchor, e2.anchor);
+  assert.deepEqual(e1.sections.filter((s) => s.kind === "notes").map((s) => s.heading), ["First notes.docx"]);
+  assert.deepEqual(e2.sections.filter((s) => s.kind === "notes").map((s) => s.heading), ["Second notes.docx"]);
+  assert.doesNotMatch(JSON.stringify(e2.sections), /Labels fade/);
+  assert.doesNotMatch(JSON.stringify(e1.sections), /stamp counter/);
+  // each request is highlighted in its own email
+  const html = renderReportHtml(r);
+  assert.match(html, /id="mk-task-1"/);
+  assert.match(html, /id="mk-task-2"/);
+});

@@ -274,21 +274,22 @@ export function buildReport(input: {
     goalOrder.push(g.id);
   }
 
-  // Interim "Source text:" blocks (goal first, then tasks), first one per thread wins.
-  const sourceText = new Map<string, { title: string | null; text: string }>();
+  // Interim "Source text:" blocks, one per goal and per task. A block only ever
+  // attaches to emails that the tasks of its own goal (or the task itself) point
+  // at, never to another goal's email on the same thread.
+  const sourceBlocks = new Map<string, { title: string | null; text: string }>();
   for (const g of input.goals) {
-    const t = goalThread.get(g.id);
-    const st = t ? parseSourceText(g.description) : null;
-    if (t && st && !sourceText.has(t)) sourceText.set(t, st);
+    const st = goalThread.has(g.id) ? parseSourceText(g.description) : null;
+    if (st) sourceBlocks.set(`g:${g.id}`, st);
   }
-  for (const t of input.tasks) {
-    if (t.parent_id) continue;
+  input.tasks.forEach((t, index) => {
+    if (t.parent_id) return;
     const parsed = parseTaskDescription(t.description);
-    if (!parsed.isClientRequest) continue;
+    if (!parsed.isClientRequest) return;
     const th = parsed.threadId ?? (t.goal_id ? goalThread.get(t.goal_id) ?? null : null);
     const st = th ? parseSourceText(t.description) : null;
-    if (th && st && !sourceText.has(th)) sourceText.set(th, st);
-  }
+    if (st) sourceBlocks.set(`t:${index}`, st);
+  });
 
   const messagesByThread = new Map<string, EmailSourceMessage[]>();
   for (const m of input.emailMessages ?? []) {
@@ -310,7 +311,7 @@ export function buildReport(input: {
   };
 
   const usedAnchors = new Set<string>();
-  const emailUse = new Map<string, { msg: EmailSourceMessage; anchor: string; tasks: ReportEmail["tasks"] }>();
+  const emailUse = new Map<string, { msg: EmailSourceMessage; anchor: string; tasks: ReportEmail["tasks"]; blocks: Set<string> }>();
   const byGoal = new Map<string, Array<{ task: ReportTask; number: number | null; index: number }>>();
 
   input.tasks.forEach((t, index) => {
@@ -340,7 +341,7 @@ export function buildReport(input: {
       let use = emailUse.get(msg.id);
       if (!use) {
         const hash = createHash("sha256").update(msg.id).digest("hex").slice(0, 8);
-        use = { msg, anchor: `email-${hash}`, tasks: [] };
+        use = { msg, anchor: `email-${hash}`, tasks: [], blocks: new Set() };
         emailUse.set(msg.id, use);
       }
       emailAnchor = use.anchor;
@@ -364,7 +365,12 @@ export function buildReport(input: {
       emailAnchor,
       videos: parseProofVideos(t.description),
     };
-    if (msg) emailUse.get(msg.id)!.tasks.push({ anchor, title: name });
+    if (msg) {
+      const use = emailUse.get(msg.id)!;
+      use.tasks.push({ anchor, title: name });
+      if (t.goal_id && sourceBlocks.has(`g:${t.goal_id}`)) use.blocks.add(`g:${t.goal_id}`);
+      if (sourceBlocks.has(`t:${index}`)) use.blocks.add(`t:${index}`);
+    }
 
     // Unknown goal ids (deleted goal) fall into "Other requests".
     const key = t.goal_id && goalName.has(t.goal_id) ? t.goal_id : "";
@@ -402,7 +408,7 @@ export function buildReport(input: {
   }
   const emails: ReportEmail[] = sortedUse
     .slice(0, MAX_EMAILS)
-    .map(({ msg, anchor, tasks }) => {
+    .map(({ msg, anchor, tasks, blocks }) => {
       const body = bodyOf(msg) ?? "";
       const sections: EmailSection[] = [{ kind: "body", heading: null, text: body }];
       const listed: string[] = [];
@@ -419,10 +425,14 @@ export function buildReport(input: {
           listed.push(name);
         }
       }
-      const notes = sourceText.get(msg.threadId);
-      if (notes && !haveAttachmentText) {
-        const text = scrubPlainText(notes.text, scrub);
-        if (text && total + text.length <= MAX_EMAIL_TOTAL) {
+      if (!haveAttachmentText) {
+        const seen = new Set<string>();
+        for (const key of blocks) {
+          const notes = sourceBlocks.get(key)!;
+          const text = scrubPlainText(notes.text, scrub);
+          if (!text || seen.has(text) || total + text.length > MAX_EMAIL_TOTAL) continue;
+          seen.add(text);
+          total += text.length;
           sections.push({ kind: "notes", heading: scrubLine(notes.title, 120, scrub) || "Attached notes", text });
         }
       }
