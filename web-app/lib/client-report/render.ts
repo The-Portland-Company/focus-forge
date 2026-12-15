@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { formatShortDay } from "./dates";
+import type { ProofVideo } from "./proof";
 import { findHighlights, type HighlightRange } from "./highlight";
 import { STATUS_LABEL, type ClientReport, type ReportEmail, type ReportTask } from "./build";
 
@@ -186,6 +187,26 @@ mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2p
 .gate input[type=password]{box-sizing:border-box;width:100%;padding:.6rem .75rem;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:var(--radius);font:inherit}
 .gate button{margin-top:1rem;width:100%;padding:.6rem .75rem;background:var(--accent);color:#09090b;border:0;border-radius:var(--radius);font:inherit;font-weight:600;cursor:pointer}
 .gate .err{margin:.75rem 0 0;padding:.5rem .75rem;border:1px solid var(--need-edge);background:var(--need);border-radius:var(--radius);font-size:.85rem}
+.modal .sheet.wide{max-width:72rem}
+.panes{display:grid;grid-template-columns:minmax(0,1fr);overflow:auto;min-height:0;overscroll-behavior:contain}
+.panes>div{min-width:0;padding:1rem 1.25rem}
+.panes .right{border-top:1px solid var(--border);background:var(--background)}
+.dpill{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:0 0 .9rem}
+.dtext{margin:.25rem 0 1rem}
+.xlink{display:inline-block;margin:.5rem 0 0;font-size:.85rem}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .75rem}
+.chips a{padding:.25rem .7rem;border:1px solid var(--border);border-radius:99px;background:var(--muted);color:var(--muted-foreground);font-size:.8rem;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
+.chips a.on{background:var(--ask);border-color:var(--ask-edge);color:var(--foreground)}
+.pvwait{display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;border:1px dashed var(--border);border-radius:var(--radius);color:var(--muted-foreground)}
+.pvp iframe{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:var(--radius);background:#000}
+.pvp .cap{margin:.5rem 0 0;font-size:.85rem;color:var(--muted-foreground);overflow-wrap:anywhere}
+.pvp .open{display:inline-block;margin:.35rem 0 0;font-size:.85rem}
+@media (min-width:48rem){
+.modal .sheet.wide{height:calc(100dvh - 2rem)}
+.panes{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);overflow:hidden;flex:1}
+.panes>div{overflow:auto;overscroll-behavior:contain}
+.panes .right{border-top:0;border-left:1px solid var(--border)}
+}
 footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground);font-size:.8rem}
 @media (max-width:40rem){
 .modal{padding:.5rem}
@@ -202,6 +223,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 body{background:#fff}
 .task,.email,.need{break-inside:avoid}
 .modal{display:none!important}
+.pvp iframe{display:none}
 a{color:#111}
 }
 `;
@@ -258,7 +280,7 @@ function markIdFor(task: ReportTask): (n: number) => string {
   return (n) => (n === 0 ? base : `${base}-${n + 1}`);
 }
 
-function renderModal(task: ReportTask, email: ReportEmail): string {
+function renderModal(task: ReportTask, email: ReportEmail, doneLink: boolean): string {
   const id = modalId(task);
   const back = `#${anchorId(task.anchor)}`;
   const date = formatReportDate(email.date);
@@ -270,6 +292,7 @@ function renderModal(task: ReportTask, email: ReportEmail): string {
     `<div class="sheet"><div class="head"><div><h2 id="${id}-t">${escapeHtml(email.subject)}</h2>` +
     `<p class="meta">${escapeHtml(email.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
     (ranges.length > 0 ? `<a class="jump" href="#${markId(0)}">Jump to your request</a>` : "") +
+    (doneLink ? ` <a class="jump" href="#${doneModalId(task)}">See what was done</a>` : "") +
     `</div><a class="close" href="${back}">Close</a></div>` +
     `<div class="mbody">${emailContentHtml(email, ranges, markId)}</div></div></div>`
   );
@@ -282,7 +305,98 @@ function hasMark(task: ReportTask, email: ReportEmail | undefined): boolean {
 /** Total bytes of duplicated email text allowed in modals before falling back to links. */
 const MAX_MODAL_BYTES = 1_500_000;
 
-function item(task: ReportTask, modal: boolean, marked = false, needCol = false): string {
+function doneModalId(task: ReportTask): string {
+  return `done-${anchorId(task.anchor)}`;
+}
+
+function datesDl(task: ReportTask): string {
+  const day = (iso: string | null) => formatShortDay(iso) || "&mdash;";
+  return (
+    `<dl class="dates">` +
+    `<div><dt>Requested</dt><dd>${day(task.requestedOn)}</dd></div>` +
+    `<div><dt>Task created</dt><dd>${day(task.createdOn)}</dd></div>` +
+    `<div><dt>Completed</dt><dd>${day(task.completedOn)}</dd></div></dl>`
+  );
+}
+
+/** Which proof video the page was opened with: ?proof=<task anchor>.<index>. */
+export interface ProofSelection {
+  anchor: string;
+  index: number;
+}
+
+export function parseProofParam(value: string | null | undefined): ProofSelection | null {
+  const m = /^([a-z0-9-]{1,64})\.([0-7])$/.exec(value ?? "");
+  return m ? { anchor: m[1], index: Number(m[2]) } : null;
+}
+
+function proofHref(task: ReportTask, i: number): string {
+  const a = anchorId(task.anchor);
+  return `?proof=${a}.${i}#${doneModalId(task)}`;
+}
+
+function videoPane(task: ReportTask, v: ProofVideo, i: number): string {
+  const a = anchorId(task.anchor);
+  const label = v.caption ?? `Proof video ${i + 1}`;
+  return (
+    `<div class="pvp">` +
+    `<iframe src="${escapeHtml(v.embedUrl)}" title="${escapeHtml(`Proof video for ${a}: ${label}`)}" loading="lazy" ` +
+    `referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin" allow="fullscreen" allowfullscreen></iframe>` +
+    (v.caption ? `<p class="cap">${escapeHtml(v.caption)}</p>` : "") +
+    `<a class="open" href="${escapeHtml(v.watchUrl)}" target="_blank" rel="noopener noreferrer">Open in Snap Shoot Share</a></div>`
+  );
+}
+
+/**
+ * Two panes: what was done (text, status, dates) and the proof videos. No
+ * script. Only the ONE selected video of the ONE selected request is ever
+ * emitted as an iframe (?proof=<anchor>.<n>, a link back to this same page),
+ * because browsers still fetch lazy iframes inside display:none containers, and
+ * 20 requests must not start 40 player loads.
+ */
+function renderDoneModal(task: ReportTask, emailLink: string | null, sel: ProofSelection | null): string {
+  const id = doneModalId(task);
+  const a = anchorId(task.anchor);
+  const back = `#${a}`;
+  const videos = task.videos;
+  const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
+  const chosen = sel && sel.anchor === a && sel.index < videos.length ? sel.index : null;
+  const chooser =
+    videos.length > 1
+      ? `<div class="chips">${videos.map((v, i) => `<a class="${i === chosen ? "on" : ""}" href="${proofHref(task, i)}"${i === chosen ? ' aria-current="true"' : ""}>${i + 1}. ${escapeHtml(v.caption ?? `Video ${i + 1}`)}</a>`).join("")}</div>`
+      : "";
+  const player =
+    chosen !== null
+      ? videoPane(task, videos[chosen], chosen)
+      : `<div class="pvwait"><a href="${proofHref(task, 0)}">Load the proof video</a></div>`;
+  return (
+    `<div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-t">` +
+    `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
+    `<div class="sheet wide"><div class="head"><div><h2 id="${id}-t">${escapeHtml(task.title)}</h2>` +
+    `<p class="meta">What was done and the proof</p></div><a class="close" href="${back}">Close</a></div>` +
+    `<div class="panes"><div class="left">` +
+    `<div class="dpill"><span class="pill s-${task.status}">${escapeHtml(STATUS_LABEL[task.status])}${showBar ? ` ${task.percent}%` : ""}</span></div>` +
+    (showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : "") +
+    `<div class="dtext">${task.proof ? `<div class="did">${text(task.proof)}</div>` : `<div class="empty">Not yet</div>`}</div>` +
+    datesDl(task) +
+    (emailLink ? `<a class="xlink" href="${emailLink}">See what you asked (original email)</a>` : "") +
+    `</div><div class="right">${chooser}${player}</div>` +
+    `</div></div></div>`
+  );
+}
+
+interface ItemOpts {
+  /** A per-request email modal exists. */
+  emailModal: boolean;
+  /** The email modal has a highlighted passage. */
+  marked: boolean;
+  needCol: boolean;
+  /** A "what was done" modal with proof videos exists. */
+  doneModal: boolean;
+}
+
+function item(task: ReportTask, o: ItemOpts): string {
+  const modal = o.emailModal, marked = o.marked, needCol = o.needCol;
   const a = anchorId(task.anchor);
   const { num, rest } = splitNumber(task.title);
   const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
@@ -297,15 +411,16 @@ function item(task: ReportTask, modal: boolean, marked = false, needCol = false)
   const askedCell = task.clientWording
     ? `<div class="cell"><span class="lab">${askedLabel}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
     : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
+  // With proof videos "What was done" opens the two-pane modal; without, it is a plain self link.
+  const doneLabel = o.doneModal
+    ? `<a href="${proofHref(task, 0)}" aria-haspopup="dialog">What was done</a> (watch proof)`
+    : `<a href="#${a}">What was done</a>`;
   const didCell = task.proof
-    ? `<div class="cell"><span class="lab"><a href="#${a}">What was done</a></span><div class="did">${text(task.proof)}</div></div>`
-    : `<div class="cell"><span class="lab">What was done</span><div class="empty">Not yet</div></div>`;
-  const day = (iso: string | null) => formatShortDay(iso) || "&mdash;";
-  const datesCell =
-    `<div class="cell"><span class="lab">Dates</span><dl class="dates">` +
-    `<div><dt>Requested</dt><dd>${day(task.requestedOn)}</dd></div>` +
-    `<div><dt>Task created</dt><dd>${day(task.createdOn)}</dd></div>` +
-    `<div><dt>Completed</dt><dd>${day(task.completedOn)}</dd></div></dl></div>`;
+    ? `<div class="cell"><span class="lab">${doneLabel}</span><div class="did">${text(task.proof)}</div></div>`
+    : o.doneModal
+      ? `<div class="cell"><span class="lab">${doneLabel}</span><div class="empty">Not yet</div></div>`
+      : `<div class="cell"><span class="lab">What was done</span><div class="empty">Not yet</div></div>`;
+  const datesCell = `<div class="cell"><span class="lab">Dates</span>${datesDl(task)}</div>`;
   // The "Needs your answer" cell exists only when there is something to answer,
   // so rows never carry a blank column.
   // The cell is always emitted so every row shares one column grid; when there
@@ -325,7 +440,7 @@ function item(task: ReportTask, modal: boolean, marked = false, needCol = false)
   );
 }
 
-export function renderReportHtml(report: ClientReport): string {
+export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSelection | null } = {}): string {
   const generated = formatShortDay(report.generatedOn);
   const ask =
     report.needsAnswer.length > 0
@@ -351,7 +466,7 @@ export function renderReportHtml(report: ClientReport): string {
     for (const t of g.tasks) {
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
       if (!e) continue;
-      const html = renderModal(t, e);
+      const html = renderModal(t, e, t.videos.length > 0);
       if (modalBytes + html.length > MAX_MODAL_BYTES) continue;
       modalBytes += html.length;
       modals.push(html);
@@ -359,11 +474,20 @@ export function renderReportHtml(report: ClientReport): string {
       if (hasMark(t, e)) markedTasks.add(t.anchor);
     }
   }
+  // "What was done" modals: one per request that has proof videos (small: the iframe src is a short URL).
+  const doneModals: string[] = [];
+  for (const g of report.groups) {
+    for (const t of g.tasks) {
+      if (t.videos.length === 0) continue;
+      const emailLink = withModal.has(t.anchor) ? `#${markedTasks.has(t.anchor) ? markIdFor(t)(0) : modalId(t)}` : null;
+      doneModals.push(renderDoneModal(t, emailLink, opts.proof ?? null));
+    }
+  }
   const groups = report.groups
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map((t) => item(t, withModal.has(t.anchor), markedTasks.has(t.anchor), needCol))
+          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: t.videos.length > 0 }))
           .join("")}</ul></section>`,
     )
     .join("");
@@ -399,7 +523,7 @@ export function renderReportHtml(report: ClientReport): string {
     `<p class="meta">Report generated ${escapeHtml(generated)}</p>` +
     `<div class="summary"><strong>${report.done} of ${report.total} complete</strong>` +
     `<progress max="${Math.max(report.total, 1)}" value="${report.done}" aria-label="${report.done} of ${report.total} complete"></progress></div></header>` +
-    `${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}${emails}${modals.join("")}</main><!--/email_off-->` +
+    `${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}${emails}${modals.join("")}${doneModals.join("")}</main><!--/email_off-->` +
     `<footer>The Portland Company</footer></body></html>`
   );
 }

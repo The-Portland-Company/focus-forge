@@ -1,5 +1,5 @@
 import { loadClientReport } from "./build";
-import { renderReportHtml, renderPasscodeHtml } from "./render";
+import { renderReportHtml, renderPasscodeHtml, parseProofParam } from "./render";
 import { notFoundResponse } from "./not-found";
 import { REPORT_HEADERS, PASSCODE_HEADERS } from "./headers";
 import { hashReportToken, isWellFormedReportToken, resolveReportLink, type ReportLinkRow } from "./token";
@@ -96,7 +96,7 @@ export async function handleReportGet(request: Request, token: string, deps: Rep
       deps.admin.from("project_report_links").update({ last_viewed_at: now.toISOString() }).eq("id", link.id),
     ).catch(() => undefined);
 
-    return new Response(renderReportHtml(report), { status: 200, headers: REPORT_HEADERS });
+    return new Response(renderReportHtml(report, { proof: parseProofParam(new URL(request.url).searchParams.get("proof")) }), { status: 200, headers: REPORT_HEADERS });
   } catch (error) {
     console.error("Client report failed:", error instanceof Error ? error.message : "unknown");
     return notFoundResponse({ status: 503 });
