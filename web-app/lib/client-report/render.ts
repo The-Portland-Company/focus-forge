@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { formatShortDay } from "./dates";
 import { STATUS_LABEL, type ClientReport, type ReportTask } from "./build";
 
 /**
@@ -147,6 +148,10 @@ h3 a:hover{text-decoration:underline}
 .did{background:var(--done);border-color:var(--done-edge)}
 .blk{background:var(--need);border-color:var(--need-edge)}
 .empty{color:var(--muted-foreground)}
+.dates{margin:0;display:grid;gap:.35rem}
+.dates div{display:flex;justify-content:space-between;gap:.75rem;font-size:.85rem}
+.dates dt{margin:0;color:var(--muted-foreground);font-size:.8rem}
+.dates dd{margin:0;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .emails h2{margin-top:3rem}
 .email{margin:0 0 1rem;padding:1rem 1.25rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);scroll-margin-top:1rem}
 .email h3{margin-bottom:.15rem}
@@ -155,7 +160,8 @@ h3 a:hover{text-decoration:underline}
 .email .back a{margin-right:.75rem;white-space:nowrap}
 footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground);font-size:.8rem}
 @media (min-width:64rem){
-.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) minmax(0,1fr);align-items:start;gap:1rem}
+.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) 11.5rem;align-items:start;gap:1rem}
+.task.has-blk{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr)}
 .task>.cell.pillcell{padding-top:.1rem}
 }
 @media print{
@@ -181,27 +187,34 @@ function item(task: ReportTask): string {
   const a = anchorId(task.anchor);
   const { num, rest } = splitNumber(task.title);
   const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
-  const asked = formatReportDate(task.askedOn);
 
   const askedLabel = task.emailAnchor
     ? `<a href="#${anchorId(task.emailAnchor)}">What you asked</a> (see email)`
     : "What you asked";
   const askedCell = task.clientWording
-    ? `<div class="cell"><span class="lab">${askedLabel}${asked ? ` &middot; ${escapeHtml(asked)}` : ""}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
+    ? `<div class="cell"><span class="lab">${askedLabel}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
     : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
   const didCell = task.proof
     ? `<div class="cell"><span class="lab"><a href="#${a}">What was done</a></span><div class="did">${text(task.proof)}</div></div>`
     : `<div class="cell"><span class="lab">What was done</span><div class="empty">Not yet</div></div>`;
+  const day = (iso: string | null) => formatShortDay(iso) || "&mdash;";
+  const datesCell =
+    `<div class="cell"><span class="lab">Dates</span><dl class="dates">` +
+    `<div><dt>Requested</dt><dd>${day(task.requestedOn)}</dd></div>` +
+    `<div><dt>Task created</dt><dd>${day(task.createdOn)}</dd></div>` +
+    `<div><dt>Completed</dt><dd>${day(task.completedOn)}</dd></div></dl></div>`;
+  // The "Needs your answer" cell exists only when there is something to answer,
+  // so rows never carry a blank column.
   const blkCell = task.blocker
     ? `<div class="cell"><span class="lab">Needs your answer</span><div class="blk">${text(task.blocker)}</div></div>`
-    : `<div class="cell"></div>`;
+    : "";
 
   return (
-    `<li class="task s-${task.status}" id="${a}">` +
+    `<li class="task s-${task.status}${task.blocker ? " has-blk" : ""}" id="${a}">` +
     `<div class="cell"><h3><a href="#${a}">${num ? `<span class="num">${escapeHtml(num)}</span> ` : ""}${escapeHtml(rest)}</a></h3></div>` +
     `<div class="cell pillcell"><span class="pill">${escapeHtml(STATUS_LABEL[task.status])}${showBar ? ` ${task.percent}%` : ""}</span>` +
     `${showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : ""}</div>` +
-    `${askedCell}${didCell}${blkCell}</li>`
+    `${askedCell}${didCell}${datesCell}${blkCell}</li>`
   );
 }
 
