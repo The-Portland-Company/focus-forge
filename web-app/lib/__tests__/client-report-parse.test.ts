@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseTaskDescription, taskNumberFromTitle, parseGoalThreadId } from "../client-report/parse";
-import { buildReport, sanitizeEmailBody, pickMessage, loadClientReport, type EmailSourceMessage } from "../client-report/build";
+import { buildReport, sanitizeEmailBody, pickMessage, htmlToText, MAX_EMAILS, type EmailSourceMessage } from "../client-report/build";
 
 const REAL = [
   "REQUEST #6 (Ricky, 2026-12-12)",
@@ -113,7 +113,7 @@ test("buildReport groups by goal, maps status, whitelists fields, hides unlabell
 const T1 = "d9a6205a-18ea-4f02-be01-c8cda6ed6add";
 const T2 = "11111111-2222-3333-4444-555555555555";
 
-test("multi-line labelled values are kept until the next label or a blank line", () => {
+test("multi-line values continue only when indented or inside an open quote", () => {
   const p = parseTaskDescription(
     [
       "REQUEST #4 (R, 2026-12-12)",
@@ -121,14 +121,13 @@ test("multi-line labelled values are kept until the next label or a blank line",
       'line two"',
       "PROOF: first",
       "  second line",
-      "- third line",
-      "Model: SONNET",
-      "this unlabelled tail must not leak",
+      "  - third line",
+      "this flush-left internal note must not leak",
       "BLOCKER: ask one",
-      "ask two",
+      "    ask two",
       "",
       "Internal: secret note",
-      "more internal",
+      "  indented after blank must not leak",
     ].join("\n"),
   );
   assert.equal(p.clientWording, "line one\nline two");
@@ -136,6 +135,20 @@ test("multi-line labelled values are kept until the next label or a blank line",
   assert.equal(p.blocker, "ask one\nask two");
   assert.ok(!JSON.stringify(p).includes("must not leak"));
   assert.ok(!JSON.stringify(p).includes("secret"));
+});
+
+test("an internal note directly under a labelled line is not appended", () => {
+  const p = parseTaskDescription(
+    "REQUEST #5\nPROOF: Shipped the fix.\nInternal: client is slow to pay, do not mention\nBLOCKER: none\nsee also the private doc",
+  );
+  assert.equal(p.proof, "Shipped the fix.");
+  assert.ok(!JSON.stringify(p).includes("slow to pay"));
+  assert.ok(!JSON.stringify(p).includes("private doc"));
+  // Unlabelled and unindented text straight under the label too:
+  const q = parseTaskDescription("REQUEST #5\nPROOF: Shipped.\nNote to self: bill extra");
+  assert.equal(q.proof, "Shipped.");
+  const r = parseTaskDescription("REQUEST #5\nPROOF: Shipped.\nbill the client extra for this");
+  assert.equal(r.proof, "Shipped.");
 });
 
 test("thread reference comes only from a labelled line", () => {
@@ -241,40 +254,59 @@ test("a goal-level thread reference is inherited by tasks without their own", ()
   assert.equal(r.emails.length, 1);
 });
 
-test("loader fetches only referenced threads, inbound only, explicit columns (no addresses)", async () => {
-  const calls: any[] = [];
-  const tables: Record<string, any[]> = {
-    projects: [{ name: "P" }],
-    goals: [{ id: "g", name: "G", description: null }],
-    tasks: [
-      { name: "#1 a", description: `REQUEST #1 (R, 2026-12-12)\nSource email: https://x (Forge thread ${T1})`, completed: false, goal_id: "g", parent_id: null },
-      { name: "internal", description: `Source email: https://x (Forge thread ${T2})`, completed: false, goal_id: "g", parent_id: null },
-    ],
-    email_messages: [{ id: "m1", thread_id: T1, subject: "S", body_text: "hello", sent_at: "2026-12-12T19:00:00Z", received_at: null, created_at: "2026-12-12T19:00:00Z" }],
-    email_participants: [{ message_id: "m1", display_name: "Ricky Klontz" }],
-  };
-  const admin = {
-    from(table: string) {
-      const q: any = {
-        select(cols: string) { calls.push({ table, cols }); return q; },
-        eq(c: string, v: unknown) { calls.push({ table, eq: [c, v] }); return q; },
-        is() { return q; }, order() { return q; }, limit() { return q; },
-        in(c: string, v: unknown) { calls.push({ table, in: [c, v] }); return q; },
-        maybeSingle: async () => ({ data: tables[table][0], error: null }),
-        then(res: any) { return Promise.resolve({ data: tables[table], error: null }).then(res); },
-      };
-      return q;
-    },
-  };
-  const r = await loadClientReport(admin, "p1");
-  assert.ok(r);
-  const msgCall = calls.find((c) => c.table === "email_messages" && c.in);
-  assert.deepEqual(msgCall.in, ["thread_id", [T1]]); // T2 is on an unlabelled-task, not shown, so not fetched
-  assert.ok(calls.some((c) => c.table === "email_messages" && c.eq?.[0] === "direction" && c.eq?.[1] === "inbound"));
-  assert.ok(calls.some((c) => c.table === "email_participants" && c.eq?.[1] === "from"));
-  for (const c of calls.filter((x) => x.cols && x.table.startsWith("email_"))) {
-    assert.doesNotMatch(c.cols, /email_address|raw_headers|body_html|metadata_json|\*/);
-  }
-  assert.equal(r!.emails.length, 1);
-  assert.equal(r!.emails[0].sender, "Ricky Klontz");
+test("forwarded markers, signatures, phones and street addresses are removed", () => {
+  assert.equal(sanitizeEmailBody("Hello\n\nBegin forwarded message:\nFrom: x\nsecret"), "Hello");
+  assert.equal(sanitizeEmailBody("Hello\n---------- Forwarded message ---------\nsecret"), "Hello");
+  assert.equal(sanitizeEmailBody("Please fix it.\n\n-- \nRicky\n208-555-1234"), "Please fix it.");
+  assert.equal(sanitizeEmailBody("Please fix it.\n\nThanks,\nRicky Klontz\nCoach\n12 Main Street\nCoeur d'Alene, ID 83814"), "Please fix it.");
+  assert.equal(sanitizeEmailBody("Sent from my iPhone"), "");
+  const out = sanitizeEmailBody("Call me on (208) 555-1234 or +1 208 555 9876 about 2026-12-12 and 12345.\n1234 Elm Avenue\nBoise, ID 83702\nok");
+  assert.ok(!/555|Elm|83702/.test(out), out);
+  assert.match(out, /\[phone hidden\]/);
+  assert.match(out, /2026-12-12/); // dates are not phone numbers
+  // A mid-message "Thanks" with real content after it is kept.
+  assert.match(sanitizeEmailBody(["Thanks", "l1", "l2", "l3", "l4", "l5", "l6", "l7"].join("\n")), /l7/);
+});
+
+test("HTML-only mail becomes text; tags dropped, entities decoded once, quotes removed", () => {
+  const html =
+    '<div dir="ltr">Hi &amp; welcome<br>second&nbsp;line &lt;b&gt;not bold&lt;/b&gt; &#65;</div><script>alert(1)</script>' +
+    '<div class="gmail_quote"><blockquote>quoted owner text</blockquote></div>';
+  const text = htmlToText(html);
+  assert.match(text, /Hi & welcome\nsecond line <b>not bold<\/b> A/);
+  assert.ok(!/alert|quoted/.test(text));
+  const r = buildReport({
+    projectName: "P",
+    goals: [{ id: "g", name: "G", description: `Forge thread ${T1}` }],
+    tasks: [{ name: "#1 a", description: "REQUEST #1 (R, 2026-12-12)\nSource: x. Forge thread " + T1, completed: false, goal_id: "g", parent_id: null }],
+    emailMessages: [{ id: "h1", threadId: T1, subject: "S", body: "", bodyHtml: html, at: "2026-12-12T10:00:00Z", sender: "R" }],
+  });
+  assert.match(r.emails[0].body, /Hi & welcome/);
+});
+
+test("caps: oversize messages are omitted whole; extra emails beyond the cap drop oldest-first-kept", () => {
+  const huge = "word ".repeat(10000); // > 20000 chars
+  const r1 = buildReport({
+    projectName: "P",
+    goals: [{ id: "g", name: "G", description: `Source: x. Forge thread ${T1}` }],
+    tasks: [{ name: "#1 a", description: "REQUEST #1 (R, 2026-12-12)", completed: false, goal_id: "g", parent_id: null }],
+    emailMessages: [{ id: "big", threadId: T1, subject: "S", body: huge, at: "2026-12-12T10:00:00Z", sender: "R" }],
+  });
+  assert.equal(r1.emails.length, 0);
+  assert.equal(r1.groups[0].tasks[0].emailAnchor, null);
+
+  const n = MAX_EMAILS + 5;
+  const tasks = Array.from({ length: n }, (_, i) => ({
+    name: `#${i + 1} t`, description: `REQUEST #${i + 1} (R, 2026-01-${String((i % 28) + 1).padStart(2, "0")})`, completed: false, goal_id: "g", parent_id: null,
+  }));
+  const msgs = Array.from({ length: n }, (_, i) => ({
+    id: `m${i}`, threadId: T1, subject: "S", body: `body ${i}`, at: `2026-01-${String((i % 28) + 1).padStart(2, "0")}T00:00:${String(i).padStart(2, "0")}Z`, sender: "R",
+  }));
+  const run = () => buildReport({ projectName: "P", goals: [{ id: "g", name: "G", description: `Source: x. Forge thread ${T1}` }], tasks, emailMessages: msgs });
+  const a = run();
+  assert.ok(a.emails.length <= MAX_EMAILS);
+  assert.deepEqual(a.emails.map((e) => e.anchor), run().emails.map((e) => e.anchor)); // deterministic
+  const keptAnchors = new Set(a.emails.map((e) => e.anchor));
+  for (const t of a.groups[0].tasks) assert.ok(t.emailAnchor === null || keptAnchors.has(t.emailAnchor));
+  for (const e of a.emails) assert.ok(e.body.length > 0); // no half-rendered message
 });

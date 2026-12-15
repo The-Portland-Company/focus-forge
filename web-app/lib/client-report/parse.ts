@@ -13,8 +13,9 @@
  * DEFAULT-DENY: only the labels below are ever read. Every other line
  * (internal notes, source links, model names, anything unlabelled) is dropped
  * and can never reach the public page. A recognised label's value continues on
- * the following lines until the next label (known or not) or a blank line, so
- * multi-line values are kept but trailing unlabelled notes are not.
+ * INDENTED following lines, or on any lines while a quote it opened is still
+ * open, until the next label or a blank line. A flush-left unlabelled line
+ * directly under a label is an internal note and ends the value.
  */
 
 export interface ParsedRequest {
@@ -96,10 +97,18 @@ export function parseTaskDescription(description: string | null | undefined): Pa
 
   const values = new Map<Key, string[]>();
   let current: string[] | null = null;
+  // Set while a value that opened with a quote has not yet closed it.
+  let quoteClose: string | null = null;
   let sawRequestLine = false;
 
   const lines = description.slice(0, 40000).split(/\r\n|\r|\n/);
   for (const raw of lines) {
+    if (quoteClose && current) {
+      // Inside an open quoted value: keep every line until the quote closes.
+      current.push(raw.trim());
+      if (raw.trim().endsWith(quoteClose)) quoteClose = null;
+      continue;
+    }
     const line = raw
       .replace(/\*\*/g, "")
       .replace(/^[\s>*\-•]+/, "")
@@ -132,6 +141,9 @@ export function parseTaskDescription(description: string | null | undefined): Pa
       } else {
         current = [m[2]];
         values.set(key, current);
+        const v = m[2].trim();
+        const close = v.startsWith('"') ? '"' : v.startsWith("\u201c") ? "\u201d" : null;
+        quoteClose = close && !(v.length > 1 && v.endsWith(close)) ? close : null;
       }
       continue;
     }
@@ -139,7 +151,10 @@ export function parseTaskDescription(description: string | null | undefined): Pa
       current = null;
       continue;
     }
-    if (current) current.push(raw.trim());
+    // Default-deny: an unlabelled line continues a value ONLY when indented
+    // (or inside an open quote, above). Flush-left lines are internal notes.
+    if (current && /^[ \t]+\S/.test(raw)) current.push(raw.trim());
+    else current = null;
   }
 
   const get = (k: Key) => (values.has(k) ? cleanMultiline(values.get(k)!) : null);

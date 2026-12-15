@@ -87,7 +87,7 @@ function text(value: string): string {
 }
 
 /** Anchor ids are generated server-side; still validated before use in id/href. */
-function anchorId(value: string): string {
+export function anchorId(value: string): string {
   return /^[a-z0-9-]{1,64}$/.test(value) ? value : "x";
 }
 

@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { getProjectOrgIds, getProjectOrgIdsMap } from "@/lib/db/project-orgs";
 import { parseGoalThreadId, parseTaskDescription, taskNumberFromTitle } from "./parse";
 
 export type ReportStatus = "done" | "in_progress" | "waiting" | "todo";
@@ -70,6 +71,8 @@ export interface EmailSourceMessage {
   threadId: string;
   subject: string | null;
   body: string | null;
+  /** Only used when `body` is empty (HTML-only mail). */
+  bodyHtml?: string | null;
   at: string | null; // ISO timestamp
   sender: string | null;
 }
@@ -83,14 +86,55 @@ function title(value: string | null): string {
 
 const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const ATTRIBUTION_RE = /^on\b.{0,200}\bwrote:?\s*$/i;
+const FORWARD_RE =
+  /^(-{2,}\s*)?(begin forwarded message|forwarded message|original message)(\s*-{2,})?\s*:?\s*$/i;
+const SIGNOFF_RE =
+  /^(thanks|thank you|thanks again|many thanks|regards|best|best regards|kind regards|warm regards|sincerely|cheers|respectfully|talk soon|sent from my .{1,40}|get outlook for .{1,20})\s*[,.!]?$/i;
+const STREET_RE =
+  /^\s*\d{1,6}\s+[A-Za-z0-9 .'#-]{2,40}\s(street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|way|court|ct|suite|ste|highway|hwy|place|pl)\b/i;
+const CITY_STATE_ZIP_RE = /,\s*[A-Z]{2}\s+\d{5}(-\d{4})?\b/;
+const PHONE_RE = /\+?\(?\d[\d\s().-]{8,}\d/g;
+
+export const MAX_EMAIL_BODY = 20000;
+export const MAX_EMAILS = 50;
+const MAX_RAW_BODY = 200000;
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "\u2019", lsquo: "\u2018",
+  rdquo: "\u201d", ldquo: "\u201c", ndash: "\u2013", mdash: "\u2014", hellip: "\u2026",
+};
+
+/** HTML-only mail to plain text: drop quoted blocks/scripts/styles, tags, then decode entities once. */
+export function htmlToText(html: string | null | undefined): string {
+  let h = String(html ?? "").slice(0, MAX_RAW_BODY);
+  h = h
+    .replace(/<(script|style|head)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<blockquote\b[\s\S]*?<\/blockquote\s*>/gi, "")
+    .replace(/<div[^>]*class=["'][^"']*gmail_quote[\s\S]*$/i, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6]|table|ul|ol)\s*>/gi, "\n")
+    .replace(/<[^>]*>/g, "");
+  return h
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] === "#") {
+        const code = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return code > 31 && code < 0x10ffff && !(code >= 0xd800 && code < 0xe000) ? String.fromCodePoint(code) : " ";
+      }
+      return NAMED_ENTITIES[e.toLowerCase()] ?? m;
+    })
+    .replace(/[ \t]+\n/g, "\n");
+}
 
 /**
  * Reduces a stored email body to what the client wrote in THIS message as
- * plain text: quoted history, attribution lines, forwarded headers and every
- * email address are removed. Output is still untrusted text; callers escape it.
+ * plain text: quoted history, attribution/forward lines, signatures, phone
+ * numbers, street addresses and every email address are removed. The output is
+ * still untrusted text; callers escape it. Never truncates: the caller omits a
+ * message that is too long rather than rendering part of it.
  */
-export function sanitizeEmailBody(raw: string | null | undefined, max = 6000): string {
-  const lines = String(raw ?? "").slice(0, 100000).split(/\r\n|\r|\n/);
+export function sanitizeEmailBody(raw: string | null | undefined): string {
+  const lines = String(raw ?? "").slice(0, MAX_RAW_BODY).split(/\r\n|\r|\n/);
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -99,21 +143,28 @@ export function sanitizeEmailBody(raw: string | null | undefined, max = 6000): s
     if (
       ATTRIBUTION_RE.test(t) ||
       (/^on\b/i.test(t) && ATTRIBUTION_RE.test(two)) ||
-      /^-{2,}\s*(original message|forwarded message)\s*-{2,}$/i.test(t) ||
+      FORWARD_RE.test(t) ||
       /^_{5,}$/.test(t) ||
-      /^from:\s.*$/i.test(t) && /^(sent|date|to|subject):/i.test((lines[i + 1] ?? "").trim())
+      t === "--" ||
+      (/^from:\s.*$/i.test(t) && /^(sent|date|to|subject):/i.test((lines[i + 1] ?? "").trim()))
     ) {
-      break; // everything after is quoted history
+      break; // everything after is quoted history, a forward, or a signature
+    }
+    if (SIGNOFF_RE.test(t)) {
+      // A standalone sign-off followed by a short tail is a signature block.
+      const tail = lines.slice(i + 1).filter((l) => l.trim()).length;
+      if (tail <= 6) break;
     }
     if (t.startsWith(">")) continue;
+    if (STREET_RE.test(t) || CITY_STATE_ZIP_RE.test(t)) continue;
     kept.push(line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ""));
   }
   return kept
     .join("\n")
     .replace(EMAIL_RE, "[email hidden]")
+    .replace(PHONE_RE, (m) => (m.replace(/\D/g, "").length >= 10 ? "[phone hidden]" : m))
     .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    .slice(0, max);
+    .trim();
 }
 
 function scrubLine(value: string | null | undefined, max: number): string {
@@ -159,6 +210,18 @@ export function buildReport(input: {
     messagesByThread.set(m.threadId, list);
   }
 
+  // Sanitize each message once. A message whose text is too long is omitted
+  // whole (null) rather than rendered partially.
+  const bodyCache = new Map<string, string | null>();
+  const bodyOf = (m: EmailSourceMessage): string | null => {
+    if (bodyCache.has(m.id)) return bodyCache.get(m.id)!;
+    const rawText = m.body && m.body.trim() ? m.body : htmlToText(m.bodyHtml);
+    const clean = sanitizeEmailBody(rawText);
+    const out = clean.length > MAX_EMAIL_BODY ? null : clean;
+    bodyCache.set(m.id, out);
+    return out;
+  };
+
   const usedAnchors = new Set<string>();
   const emailUse = new Map<string, { msg: EmailSourceMessage; anchor: string; tasks: ReportEmail["tasks"] }>();
   const byGoal = new Map<string, Array<{ task: ReportTask; number: number | null; index: number }>>();
@@ -184,7 +247,8 @@ export function buildReport(input: {
     // Thread reference: the task's own labelled line, else its goal's.
     const threadId = parsed.threadId ?? (t.goal_id ? goalThread.get(t.goal_id) ?? null : null);
     let emailAnchor: string | null = null;
-    const msg = threadId ? pickMessage(messagesByThread.get(threadId) ?? [], parsed.askedOn) : null;
+    const picked = threadId ? pickMessage(messagesByThread.get(threadId) ?? [], parsed.askedOn) : null;
+    const msg = picked && bodyOf(picked) !== null ? picked : null;
     if (msg) {
       let use = emailUse.get(msg.id);
       if (!use) {
@@ -234,14 +298,23 @@ export function buildReport(input: {
   const other = ordered("");
   if (other.length) groups.push({ goalName: OTHER_GROUP, tasks: other });
 
-  const emails: ReportEmail[] = [...emailUse.values()]
-    .sort((a, b) => (a.msg.at ?? "").localeCompare(b.msg.at ?? ""))
+  // Deterministic cap: oldest emails kept (date, then anchor), the rest are
+  // omitted whole and their requests simply carry no email link.
+  const sortedUse = [...emailUse.values()].sort(
+    (a, b) => (a.msg.at ?? "").localeCompare(b.msg.at ?? "") || a.anchor.localeCompare(b.anchor),
+  );
+  const dropped = new Set(sortedUse.slice(MAX_EMAILS).map((u) => u.anchor));
+  if (dropped.size > 0) {
+    for (const list of byGoal.values()) for (const x of list) if (x.task.emailAnchor && dropped.has(x.task.emailAnchor)) x.task.emailAnchor = null;
+  }
+  const emails: ReportEmail[] = sortedUse
+    .slice(0, MAX_EMAILS)
     .map(({ msg, anchor, tasks }) => ({
       anchor,
       subject: scrubLine(msg.subject, 200) || "(no subject)",
       date: msg.at && /^\d{4}-\d{2}-\d{2}/.test(msg.at) ? msg.at.slice(0, 10) : null,
       sender: scrubLine(msg.sender, 80) || "Client",
-      body: sanitizeEmailBody(msg.body),
+      body: bodyOf(msg) ?? "",
       tasks,
     }));
 
@@ -263,17 +336,98 @@ type Client = any; // service-role client
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+export interface LoadReportOptions {
+  /** `project_report_links.created_by`: the report is read AS this user. Null = no emails. */
+  createdBy: string | null;
+  /** The app's existing thread/mailbox access check, evaluated for `createdBy`. */
+  canReadThread: (userId: string, threadId: string) => Promise<boolean>;
+  now?: Date;
+}
+
+const MAX_THREADS = 20;
+const MAX_MESSAGES = 200;
+
 /**
- * Loads the whitelisted columns for one project, then ONLY the inbound
- * messages of threads that a goal or task of this project explicitly
- * references (label line with a Forge thread id). A referenced thread that
- * belongs to another project is still allowed: the reference is the grant.
+ * Which referenced threads may be shown. A thread is included only when ALL hold:
+ *  1. the link's creator exists (created_by not null),
+ *  2. the creator can read the thread under the app's normal mailbox rules,
+ *  3. the thread belongs to this project, or to a project / mailbox organization
+ *     that shares an organization with this project.
+ * Anything else is dropped silently. Oldest threads are kept if over the cap.
+ */
+export async function authorizeReferencedThreads(
+  admin: Client,
+  projectId: string,
+  threadIds: string[],
+  opts: Pick<LoadReportOptions, "createdBy" | "canReadThread">,
+): Promise<string[]> {
+  if (!opts.createdBy || threadIds.length === 0) return [];
+
+  const reportOrgs = new Set(await getProjectOrgIds(admin, projectId));
+
+  const { data: threads, error } = await admin
+    .from("email_threads")
+    .select("id,project_id,mailbox_id,created_at")
+    .in("id", threadIds)
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
+  if (error) throw new Error("report thread load failed");
+  const rows: any[] = threads ?? [];
+  if (rows.length === 0) return [];
+
+  const [linksRes, boxRes] = await Promise.all([
+    admin.from("email_thread_projects").select("thread_id,project_id").in("thread_id", rows.map((r) => r.id)),
+    admin.from("mailboxes").select("id,organization_id").in("id", [...new Set(rows.map((r) => r.mailbox_id))]),
+  ]);
+  if (linksRes.error || boxRes.error) throw new Error("report thread scope load failed");
+
+  const projectsOf = new Map<string, Set<string>>();
+  const add = (tid: string, pid: string | null) => {
+    if (!pid) return;
+    const set = projectsOf.get(tid) ?? new Set<string>();
+    set.add(pid);
+    projectsOf.set(tid, set);
+  };
+  for (const r of rows) add(r.id, r.project_id);
+  for (const l of linksRes.data ?? []) add(l.thread_id, l.project_id);
+  const boxOrg = new Map<string, string | null>((boxRes.data ?? []).map((b: any) => [b.id, b.organization_id ?? null]));
+
+  const allProjects = [...new Set([...projectsOf.values()].flatMap((s) => [...s]))];
+  const orgsByProject = allProjects.length ? await getProjectOrgIdsMap(admin, allProjects) : new Map<string, string[]>();
+
+  const allowed: string[] = [];
+  for (const r of rows) {
+    const projects = projectsOf.get(r.id) ?? new Set<string>();
+    const orgs = new Set<string>();
+    for (const pid of projects) for (const o of orgsByProject.get(pid) ?? []) orgs.add(o);
+    const mb = boxOrg.get(r.mailbox_id);
+    if (mb) orgs.add(mb);
+    const inScope = projects.has(projectId) || [...orgs].some((o) => reportOrgs.has(o));
+    if (!inScope) continue;
+    let ok = false;
+    try {
+      ok = await opts.canReadThread(opts.createdBy, r.id);
+    } catch {
+      ok = false; // fail closed
+    }
+    if (ok) allowed.push(r.id);
+    if (allowed.length >= MAX_THREADS) break;
+  }
+  return allowed;
+}
+
+/**
+ * Loads the whitelisted columns for one project, then inbound messages of
+ * threads that a goal or task of this project references by label AND that the
+ * link's creator is authorized to read within the project's organization scope.
+ * A task editor writing a thread id is therefore NOT enough to publish a thread.
  */
 export async function loadClientReport(
   admin: Client,
   projectId: string,
-  now: Date = new Date(),
+  opts: LoadReportOptions,
 ): Promise<ClientReport | null> {
+  const now = opts.now ?? new Date();
   const { data: project, error: pErr } = await admin
     .from("projects")
     .select("name")
@@ -307,27 +461,30 @@ export async function loadClientReport(
     const t = parseGoalThreadId(g.description);
     if (t) goalThread.set(g.id, t);
   }
-  const threadIds = new Set<string>();
+  const referenced = new Set<string>();
   for (const t of tasks) {
     if (t.parent_id) continue;
     const p = parseTaskDescription(t.description);
     if (!p.isClientRequest) continue;
     const id = p.threadId ?? (t.goal_id ? goalThread.get(t.goal_id) : undefined);
-    if (id && UUID_RE.test(id)) threadIds.add(id);
+    if (id && UUID_RE.test(id)) referenced.add(id);
   }
 
+  const threadIds = await authorizeReferencedThreads(admin, projectId, [...referenced].sort(), opts);
+
   let emailMessages: EmailSourceMessage[] = [];
-  if (threadIds.size > 0) {
-    const ids = [...threadIds].slice(0, 20);
+  if (threadIds.length > 0) {
     // Inbound only: the owner's replies are never selected. Explicit columns:
-    // no address, header or attachment columns.
+    // no address, header or attachment columns. Oldest first, so when the cap
+    // is hit the newest are the ones omitted (deterministic).
     const { data: msgs, error: mErr } = await admin
       .from("email_messages")
-      .select("id,thread_id,subject,body_text,sent_at,received_at,created_at")
-      .in("thread_id", ids)
+      .select("id,thread_id,subject,body_text,body_html,sent_at,received_at,created_at")
+      .in("thread_id", threadIds)
       .eq("direction", "inbound")
       .order("created_at", { ascending: true })
-      .limit(200);
+      .order("id", { ascending: true })
+      .limit(MAX_MESSAGES);
     if (mErr) throw new Error("report email load failed");
     const rows: any[] = msgs ?? [];
     const names = new Map<string, string>();
@@ -345,6 +502,7 @@ export async function loadClientReport(
       threadId: r.thread_id,
       subject: r.subject ?? null,
       body: r.body_text ?? null,
+      bodyHtml: r.body_html ?? null,
       at: r.sent_at ?? r.received_at ?? r.created_at ?? null,
       sender: names.get(r.id) ?? null,
     }));

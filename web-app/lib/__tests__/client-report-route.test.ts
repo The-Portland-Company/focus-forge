@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { renderReportHtml, linkify, isHiddenHost, REPORT_CSS_HASH, REPORT_CSS } from "../client-report/render";
+import { renderReportHtml, anchorId, linkify, isHiddenHost, REPORT_CSS_HASH, REPORT_CSS } from "../client-report/render";
 import { REPORT_HEADERS } from "../client-report/headers";
 import type { ClientReport } from "../client-report/build";
 import * as reportRoute from "../../app/report/[token]/route";
@@ -201,4 +201,19 @@ test("blocked-host urls are dropped from visible text, including with userinfo",
   const ok = linkify("https://a:b@ok.test/p");
   assert.ok(ok.every((p) => typeof p === "string"));
   assert.doesNotMatch(ok.join(""), /a:b/);
+});
+
+test("anchorId guard: only [a-z0-9-] up to 64 chars, otherwise a harmless fallback", () => {
+  assert.equal(anchorId("task-7"), "task-7");
+  assert.equal(anchorId("email-abcd1234"), "email-abcd1234");
+  for (const bad of ['x" onclick="alert(1)', "Task-7", "a b", "", "a".repeat(65), "<s>", "a#b", "ü"]) {
+    assert.equal(anchorId(bad), "x", bad);
+  }
+  const html = renderReportHtml({
+    ...REPORT,
+    groups: [{ goalName: "g", tasks: [{ ...REPORT.groups[0].tasks[0], anchor: 'x" onclick="alert(1)', emailAnchor: "<bad>" }] }],
+    emails: [],
+    needsAnswer: [],
+  });
+  assert.doesNotMatch(html, /onclick|<bad>/);
 });
