@@ -217,3 +217,10 @@ test("anchorId guard: only [a-z0-9-] up to 64 chars, otherwise a harmless fallba
   });
   assert.doesNotMatch(html, /onclick|<bad>/);
 });
+
+test("route passes the link creator and the app access check into the report loader", () => {
+  const src = fs.readFileSync(path.join(process.cwd(), "app", "report", "[token]", "route.ts"), "utf8");
+  assert.match(src, /createdBy:\s*link\.created_by/);
+  assert.match(src, /canReadThread:\s*userCanReadThread/);
+  assert.match(src, /import \{ userCanReadThread \} from "@\/lib\/email-inbox\/server"/);
+});

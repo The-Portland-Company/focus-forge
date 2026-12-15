@@ -37,6 +37,7 @@ export interface ParsedRequest {
 }
 
 const MAX_FIELD = 2000;
+const MAX_QUOTE_LINES = 12;
 const NONE_VALUES = new Set(["", "none", "n/a", "na", "no", "nil", "-", "--", "—", "null"]);
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -104,10 +105,25 @@ export function parseTaskDescription(description: string | null | undefined): Pa
   const lines = description.slice(0, 40000).split(/\r\n|\r|\n/);
   for (const raw of lines) {
     if (quoteClose && current) {
-      // Inside an open quoted value: keep every line until the quote closes.
-      current.push(raw.trim());
-      if (raw.trim().endsWith(quoteClose)) quoteClose = null;
-      continue;
+      // Inside an open quoted value. It ends at the first blank line or the
+      // next label, and may span at most MAX_QUOTE_LINES lines; a quote that
+      // never closes within the cap keeps only its first line.
+      const rt = raw.trim();
+      const cleaned = rt.replace(/\*\*/g, "").replace(/^[\s>*\u2022-]+/, "");
+      if (!rt || KNOWN.test(cleaned) || /^request\s*(#|\d|\()/i.test(cleaned)) {
+        quoteClose = null;
+        current = null;
+        // fall through: a label line is processed normally below
+      } else {
+        current.push(rt);
+        if (rt.endsWith(quoteClose)) quoteClose = null;
+        else if (current.length > MAX_QUOTE_LINES) {
+          current.length = 1;
+          quoteClose = null;
+          current = null;
+        }
+        continue;
+      }
     }
     const line = raw
       .replace(/\*\*/g, "")

@@ -310,3 +310,34 @@ test("caps: oversize messages are omitted whole; extra emails beyond the cap dro
   for (const t of a.groups[0].tasks) assert.ok(t.emailAnchor === null || keptAnchors.has(t.emailAnchor));
   for (const e of a.emails) assert.ok(e.body.length > 0); // no half-rendered message
 });
+
+test("an unclosed quote ends at the first blank line; the tail never publishes", () => {
+  const p = parseTaskDescription('REQUEST #1\nClient wording: "Need X\n\ninternal: pw hunter2\nmore secret');
+  assert.equal(p.clientWording, '"Need X');
+  assert.ok(!JSON.stringify(p).includes("hunter2"));
+  assert.ok(!JSON.stringify(p).includes("secret"));
+});
+
+test("an unclosed quote ends at the next known label", () => {
+  const p = parseTaskDescription('REQUEST #1\nClient wording: "Need X\nstill part\nPROOF: done\nBLOCKER: none');
+  assert.equal(p.clientWording, '"Need X\nstill part');
+  assert.equal(p.proof, "done");
+});
+
+test("quote line cap: never closing within 12 lines keeps only the first line", () => {
+  const body = Array.from({ length: 30 }, (_, i) => `leak line ${i}`).join("\n");
+  const p = parseTaskDescription(`REQUEST #1\nClient wording: "opening\n${body}`);
+  assert.equal(p.clientWording, '"opening');
+  assert.ok(!JSON.stringify(p).includes("leak"));
+  // A properly closed quote within the cap is kept whole.
+  const ok = parseTaskDescription('REQUEST #1\nClient wording: "a\nb\nc"');
+  assert.equal(ok.clientWording, "a\nb\nc");
+});
+
+test("sign-off drops name/title/company lines and PO box lines", () => {
+  const long = ["Please fix it.", "", "Best,", "Ricky Klontz", "Coach", "NIVBC", "208 555 1234", "PO Box 123", "extra1", "extra2", "extra3"].join("\n");
+  const out = sanitizeEmailBody(long);
+  assert.ok(!/Ricky|Coach|NIVBC|PO Box|Best/.test(out), out);
+  assert.match(out, /Please fix it\./);
+  assert.equal(sanitizeEmailBody("Hello\nPO Box 99\nbye"), "Hello\nbye");
+});

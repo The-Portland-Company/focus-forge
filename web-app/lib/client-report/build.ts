@@ -92,6 +92,7 @@ const SIGNOFF_RE =
   /^(thanks|thank you|thanks again|many thanks|regards|best|best regards|kind regards|warm regards|sincerely|cheers|respectfully|talk soon|sent from my .{1,40}|get outlook for .{1,20})\s*[,.!]?$/i;
 const STREET_RE =
   /^\s*\d{1,6}\s+[A-Za-z0-9 .'#-]{2,40}\s(street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|way|court|ct|suite|ste|highway|hwy|place|pl)\b/i;
+const PO_BOX_RE = /^\s*(p\.?\s?o\.?\s*box|post office box)\s*#?\s*\d+/i;
 const CITY_STATE_ZIP_RE = /,\s*[A-Z]{2}\s+\d{5}(-\d{4})?\b/;
 const PHONE_RE = /\+?\(?\d[\d\s().-]{8,}\d/g;
 
@@ -154,7 +155,14 @@ export function sanitizeEmailBody(raw: string | null | undefined): string {
       // A standalone sign-off followed by a short tail is a signature block.
       const tail = lines.slice(i + 1).filter((l) => l.trim()).length;
       if (tail <= 6) break;
+      // Longer tail: drop the sign-off and the contiguous name/title/company
+      // lines right after it, keep the rest.
+      let j = i + 1;
+      while (j < lines.length && j <= i + 4 && lines[j].trim()) j++;
+      i = j - 1;
+      continue;
     }
+    if (PO_BOX_RE.test(t)) continue;
     if (t.startsWith(">")) continue;
     if (STREET_RE.test(t) || CITY_STATE_ZIP_RE.test(t)) continue;
     kept.push(line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ""));
