@@ -88,6 +88,7 @@ const REPORT: ClientReport = {
           clientWording: '"quoted" & <i>wording</i>',
           proof: "See https://example.com/a?b=1&c=2 and http://insecure.test/x and javascript:alert(1) and https://mail.google.com/mail/#all/1",
           blocker: null,
+          videos: [],
         },
         {
           anchor: "task-2",
@@ -99,6 +100,7 @@ const REPORT: ClientReport = {
           clientWording: null,
           proof: null,
           blocker: "Need number",
+          videos: [],
         },
       ],
     },

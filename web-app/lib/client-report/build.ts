@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import { getProjectOrgIds, getProjectOrgIdsMap } from "@/lib/db/project-orgs";
 import { laDay } from "./dates";
+import { parseProofVideos, type ProofVideo } from "./proof";
 import { parseSourceText, parseGoalThreadId, parseTaskDescription, taskNumberFromTitle } from "./parse";
 
 export type ReportStatus = "done" | "in_progress" | "waiting" | "todo";
@@ -28,6 +29,8 @@ export interface ReportTask {
   blocker: string | null;
   /** Anchor of the source email section this request links to, if any. */
   emailAnchor: string | null;
+  /** Snap Shoot Share proof videos (validated, allow-listed host only). */
+  videos: ProofVideo[];
 }
 
 export interface ReportGroup {
@@ -359,6 +362,7 @@ export function buildReport(input: {
       // A completed task never asks the client anything.
       blocker: t.completed ? null : parsed.blocker,
       emailAnchor,
+      videos: parseProofVideos(t.description),
     };
     if (msg) emailUse.get(msg.id)!.tasks.push({ anchor, title: name });
 
