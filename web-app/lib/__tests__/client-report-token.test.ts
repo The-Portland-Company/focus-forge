@@ -66,8 +66,8 @@ test("valid, unexpired, unrevoked token resolves; explicit columns only; looked 
     log,
   );
   const row = await resolveReportLink(admin, token, NOW);
-  assert.deepEqual(row, { id: "l1", project_id: "p1", expires_at: "2027-01-01T00:00:00Z", revoked_at: null });
-  assert.equal(log[0].cols, "id,project_id,expires_at,revoked_at");
+  assert.deepEqual(row, { id: "l1", project_id: "p1", expires_at: "2027-01-01T00:00:00Z", revoked_at: null, created_by: null });
+  assert.equal(log[0].cols, "id,project_id,expires_at,revoked_at,created_by");
   assert.equal(log[1].col, "token_hash");
   assert.equal(log[1].val, hashReportToken(token));
   assert.notEqual(log[1].val, token); // raw token never sent to the database

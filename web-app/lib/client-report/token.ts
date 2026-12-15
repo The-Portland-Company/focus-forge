@@ -20,6 +20,7 @@ export interface ReportLinkRow {
   project_id: string;
   expires_at: string | null;
   revoked_at: string | null;
+  created_by: string | null;
 }
 
 export function isReportLinkActive(row: ReportLinkRow, now: Date = new Date()): boolean {
@@ -51,7 +52,7 @@ export async function resolveReportLink(
   const hash = hashReportToken(candidate);
   const { data, error } = await admin
     .from("project_report_links")
-    .select("id,project_id,expires_at,revoked_at")
+    .select("id,project_id,expires_at,revoked_at,created_by")
     .eq("token_hash", hash)
     .maybeSingle();
   if (error) throw new Error("report link lookup failed");
@@ -62,6 +63,7 @@ export async function resolveReportLink(
     project_id: data.project_id,
     expires_at: data.expires_at ?? null,
     revoked_at: data.revoked_at ?? null,
+    created_by: data.created_by ?? null,
   };
   return isReportLinkActive(row, now) ? row : null;
 }

@@ -511,6 +511,20 @@ async function ensureThreadAccess(userId: string, threadId: string) {
   return thread;
 }
 
+/**
+ * Boolean form of the existing thread access rule (mailbox owner, mailbox
+ * member, shared-mailbox org member, or super admin). Used by the public Client
+ * Report to read a thread only as the report link's creator.
+ */
+export async function userCanReadThread(userId: string, threadId: string): Promise<boolean> {
+  try {
+    await ensureThreadAccess(userId, threadId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function ensureReplyDraftAccess(userId: string, draftId: string) {
   const admin = getAdminClient();
   const { data: draft } = await admin

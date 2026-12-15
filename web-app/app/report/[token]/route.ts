@@ -1,6 +1,7 @@
 import { getAdminClient } from "@/lib/supabase/admin";
 import { resolveReportLink } from "@/lib/client-report/token";
 import { loadClientReport } from "@/lib/client-report/build";
+import { userCanReadThread } from "@/lib/email-inbox/server";
 import { renderReportHtml } from "@/lib/client-report/render";
 import { notFoundResponse } from "@/lib/client-report/not-found";
 import { clientIpFromHeaders } from "@/lib/client-report/client-ip";
@@ -46,7 +47,10 @@ export async function GET(
     const link = await resolveReportLink(admin, token);
     if (!link) return notFound();
 
-    const report = await loadClientReport(admin, link.project_id);
+    const report = await loadClientReport(admin, link.project_id, {
+      createdBy: link.created_by,
+      canReadThread: userCanReadThread,
+    });
     if (!report) return notFound();
 
     // Best-effort bookkeeping; never blocks or fails the page.
