@@ -18,3 +18,9 @@ export const REPORT_HEADERS: Record<string, string> = {
     "frame-ancestors 'none'",
   ].join("; "),
 };
+
+/** The passcode form page: identical, except the form may post back to this origin. */
+export const PASSCODE_HEADERS: Record<string, string> = {
+  ...REPORT_HEADERS,
+  "Content-Security-Policy": REPORT_HEADERS["Content-Security-Policy"].replace("form-action 'none'", "form-action 'self'"),
+};

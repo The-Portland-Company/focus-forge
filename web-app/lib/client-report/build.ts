@@ -140,7 +140,16 @@ export function htmlToText(html: string | null | undefined): string {
  * still untrusted text; callers escape it. Never truncates: the caller omits a
  * message that is too long rather than rendering part of it.
  */
-export function sanitizeEmailBody(raw: string | null | undefined): string {
+export function sanitizeEmailBody(
+  raw: string | null | undefined,
+  opts: { scrub?: boolean } = {},
+): string {
+  // scrub=true (public links): also drop signatures, addresses, phone numbers and
+  // email addresses. scrub=false (sign-in / passcode gated links): the client's
+  // whole message is kept, sign-off included. Either way quoted reply history,
+  // forwards and attribution lines end the message, and headers/attachments are
+  // never selected at all.
+  const scrub = opts.scrub !== false;
   const lines = String(raw ?? "").slice(0, MAX_RAW_BODY).split(/\r\n|\r|\n/);
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -152,12 +161,12 @@ export function sanitizeEmailBody(raw: string | null | undefined): string {
       (/^on\b/i.test(t) && ATTRIBUTION_RE.test(two)) ||
       FORWARD_RE.test(t) ||
       /^_{5,}$/.test(t) ||
-      t === "--" ||
+      (scrub && t === "--") ||
       (/^from:\s.*$/i.test(t) && /^(sent|date|to|subject):/i.test((lines[i + 1] ?? "").trim()))
     ) {
       break; // everything after is quoted history, a forward, or a signature
     }
-    if (SIGNOFF_RE.test(t)) {
+    if (scrub && SIGNOFF_RE.test(t)) {
       // A standalone sign-off followed by a short tail is a signature block.
       const tail = lines.slice(i + 1).filter((l) => l.trim()).length;
       if (tail <= 6) break;
@@ -168,21 +177,22 @@ export function sanitizeEmailBody(raw: string | null | undefined): string {
       i = j - 1;
       continue;
     }
-    if (PO_BOX_RE.test(t)) continue;
     if (t.startsWith(">")) continue;
-    if (STREET_RE.test(t) || CITY_STATE_ZIP_RE.test(t)) continue;
+    if (scrub && (PO_BOX_RE.test(t) || STREET_RE.test(t) || CITY_STATE_ZIP_RE.test(t))) continue;
     kept.push(line.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ""));
   }
-  return kept
-    .join("\n")
-    .replace(EMAIL_RE, "[email hidden]")
-    .replace(PHONE_RE, (m) => (m.replace(/\D/g, "").length >= 10 ? "[phone hidden]" : m))
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  const joined = kept.join("\n");
+  const scrubbed = scrub
+    ? joined
+        .replace(EMAIL_RE, "[email hidden]")
+        .replace(PHONE_RE, (m) => (m.replace(/\D/g, "").length >= 10 ? "[phone hidden]" : m))
+    : joined;
+  return scrubbed.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-function scrubLine(value: string | null | undefined, max: number): string {
-  return title(String(value ?? "").replace(EMAIL_RE, "[email hidden]")).slice(0, max);
+function scrubLine(value: string | null | undefined, max: number, scrub = true): string {
+  const v = String(value ?? "");
+  return title(scrub ? v.replace(EMAIL_RE, "[email hidden]") : v).slice(0, max);
 }
 
 /** Picks the message a request refers to: same day as asked, else latest before, else earliest. */
@@ -205,8 +215,11 @@ export function buildReport(input: {
   /** Inbound messages keyed by thread id, already restricted to referenced threads. */
   emailMessages?: EmailSourceMessage[];
   now?: Date;
+  /** Default true. Only false for sign-in / passcode gated links (full client message). */
+  scrub?: boolean;
 }): ClientReport {
   const now = input.now ?? new Date();
+  const scrub = input.scrub !== false;
   const goalName = new Map<string, string>();
   const goalThread = new Map<string, string>();
   const goalOrder: string[] = [];
@@ -230,7 +243,7 @@ export function buildReport(input: {
   const bodyOf = (m: EmailSourceMessage): string | null => {
     if (bodyCache.has(m.id)) return bodyCache.get(m.id)!;
     const rawText = m.body && m.body.trim() ? m.body : htmlToText(m.bodyHtml);
-    const clean = sanitizeEmailBody(rawText);
+    const clean = sanitizeEmailBody(rawText, { scrub });
     const out = clean.length > MAX_EMAIL_BODY ? null : clean;
     bodyCache.set(m.id, out);
     return out;
@@ -330,9 +343,9 @@ export function buildReport(input: {
     .slice(0, MAX_EMAILS)
     .map(({ msg, anchor, tasks }) => ({
       anchor,
-      subject: scrubLine(msg.subject, 200) || "(no subject)",
+      subject: scrubLine(msg.subject, 200, scrub) || "(no subject)",
       date: laDay(msg.at),
-      sender: scrubLine(msg.sender, 80) || "Client",
+      sender: scrubLine(msg.sender, 80, scrub) || "Client",
       body: bodyOf(msg) ?? "",
       tasks,
     }));
@@ -358,6 +371,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export interface LoadReportOptions {
   /** `project_report_links.created_by`: the report is read AS this user. Null = no emails. */
   createdBy: string | null;
+  /** Default true (public link). False keeps the client's complete message text. */
+  scrub?: boolean;
   /** The app's existing thread/mailbox access check, evaluated for `createdBy`. */
   canReadThread: (userId: string, threadId: string) => Promise<boolean>;
   now?: Date;
@@ -527,5 +542,5 @@ export async function loadClientReport(
     }));
   }
 
-  return buildReport({ projectName: project.name, goals, tasks, emailMessages, now });
+  return buildReport({ projectName: project.name, goals, tasks, emailMessages, now, scrub: opts.scrub });
 }

@@ -21,6 +21,22 @@ export interface ReportLinkRow {
   expires_at: string | null;
   revoked_at: string | null;
   created_by: string | null;
+  access_mode: AccessMode;
+  allowed_emails: string[];
+  /** Server-only. Never serialized to any response. */
+  passcode_hash: string | null;
+  passcode_version: number;
+  passcode_failures: number;
+  passcode_locked_until: string | null;
+}
+
+export type AccessMode = "members" | "emails" | "passcode" | "public";
+export const ACCESS_MODES: readonly AccessMode[] = ["members", "emails", "passcode", "public"];
+export function normalizeAccessMode(value: unknown): AccessMode {
+  // Anything unexpected fails closed to the most restrictive mode.
+  return typeof value === "string" && (ACCESS_MODES as readonly string[]).includes(value)
+    ? (value as AccessMode)
+    : "members";
 }
 
 export function isReportLinkActive(row: ReportLinkRow, now: Date = new Date()): boolean {
@@ -52,7 +68,9 @@ export async function resolveReportLink(
   const hash = hashReportToken(candidate);
   const { data, error } = await admin
     .from("project_report_links")
-    .select("id,project_id,expires_at,revoked_at,created_by")
+    .select(
+      "id,project_id,expires_at,revoked_at,created_by,access_mode,allowed_emails,passcode_hash,passcode_version,passcode_failures,passcode_locked_until",
+    )
     .eq("token_hash", hash)
     .maybeSingle();
   if (error) throw new Error("report link lookup failed");
@@ -64,6 +82,12 @@ export async function resolveReportLink(
     expires_at: data.expires_at ?? null,
     revoked_at: data.revoked_at ?? null,
     created_by: data.created_by ?? null,
+    access_mode: normalizeAccessMode(data.access_mode),
+    allowed_emails: Array.isArray(data.allowed_emails) ? data.allowed_emails.map((e: unknown) => String(e).toLowerCase()) : [],
+    passcode_hash: data.passcode_hash ?? null,
+    passcode_version: Number(data.passcode_version ?? 0),
+    passcode_failures: Number(data.passcode_failures ?? 0),
+    passcode_locked_until: data.passcode_locked_until ?? null,
   };
   return isReportLinkActive(row, now) ? row : null;
 }

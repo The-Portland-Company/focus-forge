@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import { formatShortDay } from "./dates";
-import { STATUS_LABEL, type ClientReport, type ReportTask } from "./build";
+import { STATUS_LABEL, type ClientReport, type ReportEmail, type ReportTask } from "./build";
 
 /**
  * Server-only static HTML built as an escaped string (Next forbids
@@ -161,7 +161,28 @@ h3 a:hover{text-decoration:underline}
 .email .back{margin:.5rem 0 0;font-size:.85rem;color:var(--muted-foreground);min-width:0}
 .backlist{display:flex;flex-wrap:wrap;gap:.25rem .75rem;margin:.25rem 0 0;padding:0;min-width:0}
 .backlist li{min-width:0;max-width:100%;overflow-wrap:anywhere}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.modal{display:none;position:fixed;inset:0;z-index:50;align-items:center;justify-content:center;padding:1rem}
+.modal:target{display:flex}
+body:has(.modal:target){overflow:hidden}
+.modal .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.72)}
+.modal .sheet{position:relative;display:flex;flex-direction:column;width:100%;max-width:44rem;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.modal .head{display:flex;gap:1rem;justify-content:space-between;align-items:flex-start;padding:1rem 1.25rem;border-bottom:1px solid var(--border)}
+.modal .head h2{margin:0;padding:0;border:0;font-size:1.05rem;min-width:0}
+.modal .head .meta{margin:.2rem 0 0}
+.modal .close{flex:none;padding:.3rem .8rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--muted);color:var(--foreground);text-decoration:none;font-size:.85rem}
+.modal .mbody{margin:0;padding:1rem 1.25rem;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;min-height:0}
+.gate{max-width:26rem;margin:15vh auto 0;padding:1.5rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.gate h1{font-size:1.2rem;margin:.75rem 0 .5rem}
+.gate label{display:block;margin:1rem 0 .35rem;font-size:.85rem;color:var(--muted-foreground)}
+.gate input[type=password]{box-sizing:border-box;width:100%;padding:.6rem .75rem;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:var(--radius);font:inherit}
+.gate button{margin-top:1rem;width:100%;padding:.6rem .75rem;background:var(--accent);color:#09090b;border:0;border-radius:var(--radius);font:inherit;font-weight:600;cursor:pointer}
+.gate .err{margin:.75rem 0 0;padding:.5rem .75rem;border:1px solid var(--need-edge);background:var(--need);border-radius:var(--radius);font-size:.85rem}
 footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground);font-size:.8rem}
+@media (max-width:40rem){
+.modal{padding:.5rem}
+.modal .sheet{max-height:calc(100dvh - 1rem)}
+}
 @media (min-width:64rem){
 .spacer{display:block}
 .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr);align-items:start;gap:1rem}
@@ -171,6 +192,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 :root{color-scheme:light;--background:#fff;--foreground:#111;--card:#fff;--muted:#e4e4e7;--border:#d4d4d8;--muted-foreground:#52525b;--accent:#111;--ask:#eff6ff;--ask-edge:#2563eb;--done:#f0fdf4;--done-edge:#16a34a;--need:#fff7ed;--need-edge:#c2410c}
 body{background:#fff}
 .task,.email,.need{break-inside:avoid}
+.modal{display:none!important}
 a{color:#111}
 }
 `;
@@ -186,13 +208,38 @@ function splitNumber(title: string): { num: string; rest: string } {
   return m ? { num: m[1], rest: m[2] } : { num: "", rest: title };
 }
 
-function item(task: ReportTask): string {
+function modalId(task: ReportTask): string {
+  return `ask-${anchorId(task.anchor)}`;
+}
+
+function renderModal(task: ReportTask, email: ReportEmail): string {
+  const id = modalId(task);
+  const back = `#${anchorId(task.anchor)}`;
+  const date = formatReportDate(email.date);
+  return (
+    `<div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-t">` +
+    `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
+    `<div class="sheet"><div class="head"><div><h2 id="${id}-t">${escapeHtml(email.subject)}</h2>` +
+    `<p class="meta">${escapeHtml(email.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p></div>` +
+    `<a class="close" href="${back}">Close</a></div>` +
+    `<div class="mbody">${escapeHtml(email.body)}</div></div></div>`
+  );
+}
+
+/** Total bytes of duplicated email text allowed in modals before falling back to links. */
+const MAX_MODAL_BYTES = 1_500_000;
+
+function item(task: ReportTask, modal: boolean): string {
   const a = anchorId(task.anchor);
   const { num, rest } = splitNumber(task.title);
   const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
 
+  // With a modal the link opens the whole email in place (CSS :target, no script);
+  // otherwise it jumps to the "Source emails" section at the bottom.
   const askedLabel = task.emailAnchor
-    ? `<a href="#${anchorId(task.emailAnchor)}">What you asked</a> (see email)`
+    ? modal
+      ? `<a href="#${modalId(task)}" aria-haspopup="dialog">What you asked</a> (open email)`
+      : `<a href="#${anchorId(task.emailAnchor)}">What you asked</a> (see email)`
     : "What you asked";
   const askedCell = task.clientWording
     ? `<div class="cell"><span class="lab">${askedLabel}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
@@ -236,11 +283,28 @@ export function renderReportHtml(report: ClientReport): string {
           .join("") +
         `</ul></section>`
       : "";
+  // One modal per request that links an email, until the duplicated-text budget
+  // is spent; later requests link to the "Source emails" section instead.
+  const emailByAnchor = new Map(report.emails.map((e) => [e.anchor, e]));
+  const modals: string[] = [];
+  const withModal = new Set<string>();
+  let modalBytes = 0;
+  for (const g of report.groups) {
+    for (const t of g.tasks) {
+      const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
+      if (!e) continue;
+      const html = renderModal(t, e);
+      if (modalBytes + html.length > MAX_MODAL_BYTES) continue;
+      modalBytes += html.length;
+      modals.push(html);
+      withModal.add(t.anchor);
+    }
+  }
   const groups = report.groups
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map(item)
+          .map((t) => item(t, withModal.has(t.anchor)))
           .join("")}</ul></section>`,
     )
     .join("");
@@ -276,7 +340,33 @@ export function renderReportHtml(report: ClientReport): string {
     `<p class="meta">Report generated ${escapeHtml(generated)}</p>` +
     `<div class="summary"><strong>${report.done} of ${report.total} complete</strong>` +
     `<progress max="${Math.max(report.total, 1)}" value="${report.done}" aria-label="${report.done} of ${report.total} complete"></progress></div></header>` +
-    `${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}${emails}</main><!--/email_off-->` +
+    `${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}${emails}${modals.join("")}</main><!--/email_off-->` +
     `<footer>The Portland Company</footer></body></html>`
+  );
+}
+
+
+/**
+ * The passcode form page. Generic on purpose: it names nothing about the
+ * project and renders identically for a wrong passcode, a locked link and an
+ * unknown or revoked link, so it reveals nothing about the link.
+ */
+export function renderPasscodeHtml(opts: { action: string; formToken: string; failed: boolean }): string {
+  return (
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta name="color-scheme" content="dark light">` +
+    `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">` +
+    `<title>Enter passcode</title><style>${REPORT_CSS}</style></head>` +
+    `<body><main><div class="gate"><div class="brand">${LOGO_SVG}<span>Focus: Forge</span></div>` +
+    `<h1>This report is protected</h1><p class="meta">Enter the passcode you were given.</p>` +
+    (opts.failed
+      ? `<p class="err" role="alert">That passcode did not work, or there were too many attempts. Wait a few minutes and try again.</p>`
+      : "") +
+    `<form method="post" action="${escapeHtml(opts.action)}" autocomplete="off">` +
+    `<input type="hidden" name="ft" value="${escapeHtml(opts.formToken)}">` +
+    `<label for="pc">Passcode</label>` +
+    `<input id="pc" name="passcode" type="password" required maxlength="200" autocomplete="off" autofocus>` +
+    `<button type="submit">Open report</button></form></div></main></body></html>`
   );
 }

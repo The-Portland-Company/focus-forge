@@ -37,6 +37,82 @@ interface ReportLink {
   created_at: string;
   expires_at: string | null;
   last_viewed_at: string | null;
+  access_mode: ReportAccessMode;
+  allowed_emails: string[];
+  has_passcode: boolean;
+}
+
+type ReportAccessMode = "members" | "emails" | "passcode" | "public";
+
+const REPORT_MODE_LABEL: Record<ReportAccessMode, string> = {
+  members: "Signed-in members of this project",
+  emails: "Specific email addresses (signed in)",
+  passcode: "Anyone with the link and a passcode",
+  public: "Anyone with the link",
+};
+
+const REPORT_MODE_HINT: Record<ReportAccessMode, string> = {
+  members: "Must be signed in to Focus Forge and belong to this project or its organization.",
+  emails: "Must be signed in with a verified email on the list. Members can also open it.",
+  passcode: "Shows a passcode form. Members and listed emails can also open it. The passcode cannot be read back later.",
+  public: "No sign-in. Email addresses, phone numbers and signatures are hidden from quoted emails.",
+};
+
+function ReportAccessFields(props: {
+  mode: ReportAccessMode;
+  emails: string;
+  passcode: string;
+  hasPasscode?: boolean;
+  onMode: (m: ReportAccessMode) => void;
+  onEmails: (v: string) => void;
+  onPasscode: (v: string) => void;
+}) {
+  const { mode } = props;
+  return (
+    <div className="space-y-2">
+      <select
+        value={mode}
+        onChange={(e) => props.onMode(e.target.value as ReportAccessMode)}
+        aria-label="Who can open this report"
+        className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-2 text-sm text-white"
+      >
+        {(Object.keys(REPORT_MODE_LABEL) as ReportAccessMode[]).map((m) => (
+          <option key={m} value={m}>
+            {REPORT_MODE_LABEL[m]}
+          </option>
+        ))}
+      </select>
+      <p className="text-[11px] text-zinc-500">{REPORT_MODE_HINT[mode]}</p>
+      {(mode === "emails" || mode === "passcode") && (
+        <textarea
+          value={props.emails}
+          onChange={(e) => props.onEmails(e.target.value)}
+          aria-label="Allowed email addresses, one per line"
+          placeholder="client@example.com (one per line)"
+          rows={3}
+          className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs text-white"
+        />
+      )}
+      {mode === "passcode" && (
+        <input
+          type="password"
+          autoComplete="new-password"
+          value={props.passcode}
+          onChange={(e) => props.onPasscode(e.target.value)}
+          aria-label="Passcode"
+          placeholder={props.hasPasscode ? "Passcode is set. Type a new one to replace it" : "Passcode (8 or more characters)"}
+          className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs text-white"
+        />
+      )}
+    </div>
+  );
+}
+
+function parseEmailLines(v: string): string[] {
+  return v
+    .split(/[\n,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
 }
 
 interface ProjectShareModalProps {
@@ -92,6 +168,36 @@ export function ProjectShareModal({
   const [newReportUrl, setNewReportUrl] = useState<string | null>(null);
   const [reportCopied, setReportCopied] = useState(false);
   const [reportExpiryDays, setReportExpiryDays] = useState("");
+  const [newMode, setNewMode] = useState<ReportAccessMode>("members");
+  const [newEmails, setNewEmails] = useState("");
+  const [newPasscode, setNewPasscode] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editMode, setEditMode] = useState<ReportAccessMode>("members");
+  const [editEmails, setEditEmails] = useState("");
+  const [editPasscode, setEditPasscode] = useState("");
+
+  const saveReportAccess = async (link: ReportLink) => {
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/report-links/${link.id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          access_mode: editMode,
+          allowed_emails: parseEmailLines(editEmails),
+          ...(editPasscode ? { passcode: editPasscode } : {}),
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.error || "Failed to update report link");
+      setReportLinks((prev) => prev.map((l) => (l.id === link.id ? payload.link : l)));
+      setEditing(null);
+      setEditPasscode("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update report link");
+    }
+  };
 
   const loadReportLinks = useCallback(async () => {
     try {
@@ -115,13 +221,19 @@ export function ProjectShareModal({
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expires_in_days: days > 0 ? days : undefined }),
+        body: JSON.stringify({
+          expires_in_days: days > 0 ? days : undefined,
+          access_mode: newMode,
+          allowed_emails: parseEmailLines(newEmails),
+          ...(newPasscode ? { passcode: newPasscode } : {}),
+        }),
       });
       const payload = await res.json();
       if (!res.ok) throw new Error(payload?.error || "Failed to create report link");
       setNewReportUrl(`${window.location.origin}${payload.path}`);
       setReportCopied(false);
       setReportLinks((prev) => [payload.link, ...prev]);
+      setNewPasscode("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create report link");
     } finally {
@@ -340,9 +452,17 @@ export function ProjectShareModal({
             </h3>
             <p className="text-xs text-zinc-500">
               A minimal read-only page showing what the client asked for and
-              what was done. No sign-in. The link is shown once, so copy it
-              now.
+              what was done. Choose who can open it. The link is shown once,
+              so copy it now.
             </p>
+            <ReportAccessFields
+              mode={newMode}
+              emails={newEmails}
+              passcode={newPasscode}
+              onMode={setNewMode}
+              onEmails={setNewEmails}
+              onPasscode={setNewPasscode}
+            />
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={reportExpiryDays}
@@ -398,19 +518,69 @@ export function ProjectShareModal({
                 {reportLinks.map((link) => (
                   <li
                     key={link.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-[11px] text-zinc-500"
+                    className="flex items-start justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-[11px] text-zinc-500"
                   >
-                    <span>
-                      Created {formatDate(link.created_at, dateFormat)}
-                      {" · "}
-                      {link.expires_at
-                        ? `Expires ${formatDate(link.expires_at, dateFormat)}`
-                        : "No expiry"}
-                      {" · "}
-                      {link.last_viewed_at
-                        ? `Last viewed ${formatDate(link.last_viewed_at, dateFormat)}`
-                        : "Not viewed yet"}
-                    </span>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div>
+                        {REPORT_MODE_LABEL[link.access_mode]}
+                        {link.access_mode === "emails" || link.access_mode === "passcode"
+                          ? ` · ${link.allowed_emails.length} email${link.allowed_emails.length === 1 ? "" : "s"}`
+                          : ""}
+                        {link.access_mode === "passcode" && link.has_passcode ? " · passcode set" : ""}
+                        <br />
+                        Created {formatDate(link.created_at, dateFormat)}
+                        {" · "}
+                        {link.expires_at
+                          ? `Expires ${formatDate(link.expires_at, dateFormat)}`
+                          : "No expiry"}
+                        {" · "}
+                        {link.last_viewed_at
+                          ? `Last viewed ${formatDate(link.last_viewed_at, dateFormat)}`
+                          : "Not viewed yet"}
+                      </div>
+                      {editing === link.id ? (
+                        <div className="space-y-2">
+                          <ReportAccessFields
+                            mode={editMode}
+                            emails={editEmails}
+                            passcode={editPasscode}
+                            hasPasscode={link.has_passcode}
+                            onMode={setEditMode}
+                            onEmails={setEditEmails}
+                            onPasscode={setEditPasscode}
+                          />
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void saveReportAccess(link)}
+                              className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-zinc-200 hover:text-white"
+                            >
+                              Save access
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditing(null)}
+                              className="rounded border border-zinc-800 px-2 py-1 text-zinc-400 hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditing(link.id);
+                            setEditMode(link.access_mode);
+                            setEditEmails(link.allowed_emails.join("\n"));
+                            setEditPasscode("");
+                          }}
+                          className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-zinc-300 hover:text-white"
+                        >
+                          Change who can open
+                        </button>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => void revokeReportLink(link.id)}
