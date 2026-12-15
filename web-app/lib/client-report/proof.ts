@@ -16,6 +16,8 @@ export const SSS_HOST = "snap-shoot-share-api.the-portland-company.workers.dev";
 export const SSS_ORIGIN = `https://${SSS_HOST}`;
 
 export const MAX_PROOF_VIDEOS = 8;
+/** Videos, images and runs together. */
+export const MAX_PROOF_ITEMS = 8;
 const MAX_CAPTION = 120;
 // <key> as the worker mints it for a tenant: u/<clientId>/<id>.mp4 (or .webm).
 const KEY_RE = /^u\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{4,64}\.(?:mp4|webm)$/;
@@ -27,6 +29,24 @@ export interface ProofVideo {
   /** Full watch page ("Open in Snap Shoot Share"). */
   watchUrl: string;
   caption: string | null;
+  /** Declared (or implied by host) data source; null = not from Agent Swarm. */
+  source: ProofSource;
+}
+
+/** Where a piece of evidence came from. Only Agent Swarm is badged. */
+export type ProofSource = "agent-swarm" | null;
+
+/** Agent Swarm production hosts (wrangler.control.toml routes of the Swarm Tester app). Exact match only. */
+export const AGENT_SWARM_HOSTS: readonly string[] = ["app.agentswarmapp.com", "swarm-tester.theportlandcompany.com"];
+
+/** A proof image or Agent Swarm run link. `src` is set only when the image may be rendered (allow-listed image host). */
+export interface ProofExtra {
+  kind: "image" | "run";
+  /** Rebuilt from constants plus validated parts, never echoed. */
+  href: string;
+  src: string | null;
+  caption: string | null;
+  source: ProofSource;
 }
 
 /** Validates one URL string; returns the key or null. */
@@ -47,6 +67,66 @@ export function proofVideoKey(raw: unknown): string | null {
   return m[1];
 }
 
+/** Splits "caption | source: agent-swarm" into caption and source. Only the exact token counts; any other source segment is dropped. */
+export function splitCaptionSource(rest: string | undefined): { caption: string | null; source: ProofSource } {
+  const parts = (rest ?? "").split("|").map((x) => x.trim());
+  let source: ProofSource = null;
+  const last = parts[parts.length - 1] ?? "";
+  if (/^source\s*:/i.test(last)) {
+    if (/^source\s*:\s*agent-swarm$/.test(last)) source = "agent-swarm";
+    parts.pop();
+  }
+  const caption = parts.join(" | ").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_CAPTION);
+  return { caption: caption || null, source };
+}
+
+function parseHttpsUrl(raw: unknown): URL | null {
+  if (typeof raw !== "string" || raw.length > 300 || /[\s\u0000-\u001f\u007f\\]/.test(raw)) return null;
+  if (!/^https:\/\//i.test(raw)) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
+  if (/%|\/\/|\.\./.test(u.pathname)) return null;
+  return u;
+}
+
+const IMG_KEY_RE = /^u\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{4,64}\.(?:png|jpe?g|webp|gif)$/;
+const AS_RUN_PATH_RE = /^\/(?:runs|s)\/[A-Za-z0-9_-]{1,100}$/;
+const AS_IMG_PATH_RE = /^\/[A-Za-z0-9_\-./]{1,160}$/;
+
+/** True for an exact Agent Swarm production host (no suffix, port, userinfo or trailing dot). */
+export function isAgentSwarmHost(host: string): boolean {
+  return AGENT_SWARM_HOSTS.includes(host);
+}
+
+/** A "Proof image:" URL. Renders only from Snap Shoot Share; an Agent Swarm image is a link. Anything else is dropped. */
+export function proofImage(raw: unknown, caption: string | null, declared: ProofSource): ProofExtra | null {
+  const u = parseHttpsUrl(raw);
+  if (!u) return null;
+  if (u.hostname === SSS_HOST) {
+    const m = /^\/s\/(.+)$/.exec(u.pathname);
+    if (!m || !IMG_KEY_RE.test(m[1])) return null;
+    const url = `${SSS_ORIGIN}/s/${m[1]}`;
+    return { kind: "image", href: url, src: url, caption, source: declared };
+  }
+  if (isAgentSwarmHost(u.hostname)) {
+    if (!AS_IMG_PATH_RE.test(u.pathname)) return null;
+    return { kind: "image", href: `https://${u.hostname}${u.pathname}`, src: null, caption, source: "agent-swarm" };
+  }
+  return null;
+}
+
+/** A "Proof run:" URL: an Agent Swarm run or share page, exact host and path shape only. */
+export function proofRun(raw: unknown, caption: string | null): ProofExtra | null {
+  const u = parseHttpsUrl(raw);
+  if (!u || !isAgentSwarmHost(u.hostname) || !AS_RUN_PATH_RE.test(u.pathname)) return null;
+  return { kind: "run", href: `https://${u.hostname}${u.pathname}`, src: null, caption, source: "agent-swarm" };
+}
+
 export function parseProofVideos(description: string | null | undefined): ProofVideo[] {
   if (!description || typeof description !== "string") return [];
   const out: ProofVideo[] = [];
@@ -57,9 +137,27 @@ export function parseProofVideos(description: string | null | undefined): ProofV
     const key = proofVideoKey(m[1]);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    const caption = (m[2] ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_CAPTION);
-    out.push({ key, embedUrl: `${SSS_ORIGIN}/e/${key}`, watchUrl: `${SSS_ORIGIN}/watch/${key}`, caption: caption || null });
+    const { caption, source } = splitCaptionSource(m[2]);
+    out.push({ key, embedUrl: `${SSS_ORIGIN}/e/${key}`, watchUrl: `${SSS_ORIGIN}/watch/${key}`, caption, source });
     if (out.length >= MAX_PROOF_VIDEOS) break;
+  }
+  return out;
+}
+
+/** "Proof image:" and "Proof run:" lines, in order, deduplicated by href. */
+export function parseProofExtras(description: string | null | undefined): ProofExtra[] {
+  if (!description || typeof description !== "string") return [];
+  const out: ProofExtra[] = [];
+  const seen = new Set<string>();
+  for (const raw of description.slice(0, 40000).replace(/\r\n?/g, "\n").split("\n")) {
+    const m = /^[\s>*\-•]*(?:\*\*)?proof (image|run)(?:\*\*)?\s*:\s*(\S+)(?:\s*\|\s*(.*))?$/i.exec(raw.replace(/\*\*/g, ""));
+    if (!m) continue;
+    const { caption, source } = splitCaptionSource(m[3]);
+    const item = m[1].toLowerCase() === "image" ? proofImage(m[2], caption, source) : proofRun(m[2], caption);
+    if (!item || seen.has(item.href)) continue;
+    seen.add(item.href);
+    out.push(item);
+    if (out.length >= MAX_PROOF_ITEMS) break;
   }
   return out;
 }

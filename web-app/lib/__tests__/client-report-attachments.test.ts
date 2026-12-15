@@ -213,7 +213,7 @@ test("attachment text: shown below the body with its filename; images listed by 
 test("highlight: the matching bullet is wrapped in <mark>, the opener targets it, a jump link exists", () => {
   const html = renderReportHtml(report(false));
   assert.match(html, /<mark id="mk-task-1">- Budget numbers keep getting erased<\/mark>/);
-  assert.match(html, /<a href="#mk-task-1" aria-haspopup="dialog">What you asked<\/a>/);
+  assert.match(html, /<a href="\?ask=1#mk-task-1" aria-haspopup="dialog">What you asked<\/a>/);
   assert.match(html, /<a class="jump" href="#mk-task-1">Jump to your request<\/a>/);
   assert.equal((html.match(/<mark /g) ?? []).length, 1);
 });
@@ -222,7 +222,7 @@ test("highlight: no confident match means no mark and the opener targets the mod
   const html = renderReportHtml(report(false, { wording: "Totally unrelated words about invoices" }));
   assert.doesNotMatch(html, /<mark /);
   assert.doesNotMatch(html, /class="jump"/);
-  assert.match(html, /<a href="#ask-task-1" aria-haspopup="dialog">/);
+  assert.match(html, /<a href="\?ask=1" aria-haspopup="dialog">/);
 });
 
 test("escaping: attachment text, filenames and notes titles are escaped; no script, no raw tags", () => {

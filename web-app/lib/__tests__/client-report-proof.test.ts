@@ -93,7 +93,7 @@ const base = 'REQUEST #1 (R, 2026-12-12)\nClient wording: "x"\nPROOF: Cancel con
 
 test("no allowed link: no iframe, no modal, plain 'What was done'", () => {
   const html = renderReportHtml(report(`${base}\nProof video: https://evil.example/watch/${KEY}\nProof video: http://${SSS_HOST}/watch/${KEY}`));
-  assert.doesNotMatch(html.replace(/<style>[\s\S]*?<\/style>/, ""), /<iframe|snap-shoot-share|id="done-task-1"|watch proof/);
+  assert.doesNotMatch(html.replace(/<style>[\s\S]*?<\/style>/, ""), /<iframe|snap-shoot-share|id="done-task-1"|see proof/);
   assert.match(html, /<a href="#task-1">What was done<\/a>/);
 });
 
@@ -101,11 +101,11 @@ const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 test("closed by default: the two-pane modal exists but emits NO iframe until a video is selected", () => {
   const html = renderReportHtml(report(`${base}\nProof video: ${WATCH} | Cancel flow`));
-  assert.match(html, /<a href="\?proof=task-1\.0#done-task-1" aria-haspopup="dialog">What was done<\/a> \(watch proof\)/);
+  assert.match(html, /<a href="\?done=1&amp;proof=task-1\.0" aria-haspopup="dialog">What was done<\/a> \(see proof\)/);
   const m = /<div class="modal" id="done-task-1" role="dialog" aria-modal="true" aria-labelledby="done-task-1-t">([\s\S]*?)<\/div><\/div><\/div><\/div>/.exec(html);
   assert.ok(m, "done modal present");
   assert.match(m![0], /<div class="panes"><div class="left">/);
-  assert.match(m![0], /<div class="pvwait"><a href="\?proof=task-1\.0#done-task-1">Load the proof video<\/a>/);
+  assert.match(m![0], /<div class="pvwait"><a href="\?done=1&amp;proof=task-1\.0">Load the proof<\/a>/);
   assert.equal((html.match(/<iframe /g) ?? []).length, 0);
 });
 
@@ -123,8 +123,8 @@ test("several videos: chooser is same-page links, only the chosen one is embedde
   const html = renderReportHtml(report(d), { proof: parseProofParam("task-1.1") });
   assert.equal((html.match(/<iframe /g) ?? []).length, 1);
   assert.match(html, new RegExp(`<iframe src="${esc(`https://${SSS_HOST}/e/u/${CLIENT}/q1w2e3r4.mp4`)}"`));
-  assert.match(html, /<a class="" href="\?proof=task-1\.0#done-task-1">1\. &lt;b&gt;one&lt;\/b&gt;<\/a>/);
-  assert.match(html, /<a class="on" href="\?proof=task-1\.1#done-task-1" aria-current="true">2\. &quot;two&quot; &amp; more<\/a>/);
+  assert.match(html, /<a class="" href="\?done=1&amp;proof=task-1\.0">1\. &lt;b&gt;one&lt;\/b&gt;<\/a>/);
+  assert.match(html, /<a class="on" href="\?done=1&amp;proof=task-1\.1" aria-current="true">2\. &quot;two&quot; &amp; more<\/a>/);
   assert.doesNotMatch(html, /<b>one<\/b>|<script/);
   for (const bad of ["task-1.5", "task-9.0", "task-1.-1", "../x.0", "task-1.0.0", "", null]) {
     const h = renderReportHtml(report(d), { proof: parseProofParam(bad as any) });
@@ -142,8 +142,8 @@ test("modals cross-link: email <-> what was done", () => {
     emailMessages: [{ id: "m", threadId: T, subject: "S", body: "- budget numbers erased after refresh", at: "2026-12-12T20:00:00Z", sender: "A" }],
   });
   const html = renderReportHtml(r);
-  assert.match(html, /<a class="jump" href="#done-task-1">See what was done<\/a>/);
-  assert.match(html, /<a class="xlink" href="#mk-task-1">See what you asked \(original email\)<\/a>/);
+  assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0">See what was done<\/a>/);
+  assert.match(html, /<a class="ecard" href="\?ask=1"/);
 });
 
 test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosened; passcode page has no frames", () => {
@@ -151,12 +151,14 @@ test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosen
   assert.match(csp, new RegExp(`frame-src ${SSS_ORIGIN.replace(/\./g, "\\.")}(;|$)`));
   assert.equal((csp.match(/frame-src/g) ?? []).length, 1);
   assert.match(csp, /default-src 'none'/);
-  assert.match(csp, /img-src 'none'/);
+  assert.match(csp, new RegExp(`img-src ${SSS_ORIGIN.replace(/\./g, "\\.")}(;|$)`));
+  assert.equal((csp.match(/img-src/g) ?? []).length, 1);
   assert.match(csp, /script-src 'none'/);
   assert.match(csp, /form-action 'none'/);
   assert.doesNotMatch(csp, /media-src|connect-src|\*|unsafe/);
   const pass = PASSCODE_HEADERS["Content-Security-Policy"];
   assert.doesNotMatch(pass, /frame-src/);
+  assert.match(pass, /img-src 'none'/);
   assert.match(pass, /form-action 'self'/);
 });
 
@@ -169,7 +171,7 @@ test("handler passes ?proof= to the renderer only for authorized pages (query ca
   const src = fs.readFileSync(`${process.cwd()}/lib/client-report/handlers.ts`, "utf8");
   // The proof selection is read after the access decision and the report load, inside the 200 path.
   const decision = src.indexOf("decideAccess(");
-  const render = src.indexOf("parseProofParam(");
+  const render = src.indexOf("renderReportHtml(report");
   assert.ok(decision > 0 && render > decision);
   assert.ok(src.indexOf("loadClientReport(") < render);
 });

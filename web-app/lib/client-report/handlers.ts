@@ -1,5 +1,5 @@
 import { loadClientReport } from "./build";
-import { renderReportHtml, renderPasscodeHtml, parseProofParam } from "./render";
+import { renderReportHtml, renderPasscodeHtml, parseOpenState, openQuery } from "./render";
 import { notFoundResponse } from "./not-found";
 import { REPORT_HEADERS, PASSCODE_HEADERS } from "./headers";
 import { hashReportToken, isWellFormedReportToken, resolveReportLink, type ReportLinkRow } from "./token";
@@ -48,20 +48,21 @@ const SECURITY_HEADERS = {
 };
 
 /** Sign-in redirect; carries only a same-origin path. No body, no detail. */
-function loginRedirect(token: string): Response {
-  const next = isWellFormedReportToken(token) ? `/report/${token}` : "/";
+function loginRedirect(token: string, query: string): Response {
+  // `query` is rebuilt from validated digits by openQuery, never copied from the request.
+  const next = isWellFormedReportToken(token) ? `/report/${token}${query}` : "/";
   return new Response(null, {
     status: 303,
     headers: { ...SECURITY_HEADERS, Location: `/auth/login?next=${encodeURIComponent(next)}` },
   });
 }
 
-function passcodeForm(token: string, failed: boolean, status: number, now: Date): Response {
+function passcodeForm(token: string, failed: boolean, status: number, now: Date, query = ""): Response {
   const { formToken, nonce } = makeFormToken(hashReportToken(token), now);
   const headers = new Headers(PASSCODE_HEADERS);
   headers.append("Set-Cookie", nonceSetCookie(token, nonce));
   return new Response(
-    renderPasscodeHtml({ action: `/report/${token}/unlock`, formToken, failed }),
+    renderPasscodeHtml({ action: `/report/${token}/unlock${query}`, formToken, failed }),
     { status, headers },
   );
 }
@@ -79,9 +80,11 @@ export async function handleReportGet(request: Request, token: string, deps: Rep
       unlockCookie: cookieFrom(request.headers, UNLOCK_COOKIE),
       now,
     });
-    if (decision === "login") return loginRedirect(token);
+    const open = parseOpenState(new URL(request.url).searchParams);
+    const query = openQuery(open);
+    if (decision === "login") return loginRedirect(token, query);
     if (decision === "notfound" || !link) return notFoundResponse();
-    if (decision === "passcode") return passcodeForm(token, false, 200, now);
+    if (decision === "passcode") return passcodeForm(token, false, 200, now, query);
 
     const report = await loadClientReport(deps.admin, link.project_id, {
       createdBy: link.created_by,
@@ -96,7 +99,7 @@ export async function handleReportGet(request: Request, token: string, deps: Rep
       deps.admin.from("project_report_links").update({ last_viewed_at: now.toISOString() }).eq("id", link.id),
     ).catch(() => undefined);
 
-    return new Response(renderReportHtml(report, { proof: parseProofParam(new URL(request.url).searchParams.get("proof")) }), { status: 200, headers: REPORT_HEADERS });
+    return new Response(renderReportHtml(report, { proof: open.proof, ask: open.ask, done: open.done }), { status: 200, headers: REPORT_HEADERS });
   } catch (error) {
     console.error("Client report failed:", error instanceof Error ? error.message : "unknown");
     return notFoundResponse({ status: 503 });
@@ -166,12 +169,12 @@ export async function handleUnlockPost(request: Request, token: string, deps: Un
       // Always the same write; only a reserved, real attempt touches a real row.
       const { error } = await deps.admin.rpc("report_link_register_failure", { p_link_id: reserved ? link!.id : NIL });
       if (error) throw new Error("failure registration failed");
-      return passcodeForm(token, true, 401, now);
+      return passcodeForm(token, true, 401, now, openQuery(parseOpenState(new URL(request.url).searchParams)));
     }
 
     const { error: clearErr } = await deps.admin.rpc("report_link_clear_attempts", { p_link_id: link!.id });
     if (clearErr) throw new Error("attempt reset failed");
-    const headers = new Headers({ ...SECURITY_HEADERS, Location: `/report/${token}` });
+    const headers = new Headers({ ...SECURITY_HEADERS, Location: `/report/${token}${openQuery(parseOpenState(new URL(request.url).searchParams))}` });
     headers.append("Set-Cookie", unlockSetCookie(token, makeUnlockCookieValue(link!, now)));
     return new Response(null, { status: 303, headers });
   } catch (error) {

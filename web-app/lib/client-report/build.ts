@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { getProjectOrgIds, getProjectOrgIdsMap } from "@/lib/db/project-orgs";
 import { laDay } from "./dates";
-import { parseProofVideos, type ProofVideo } from "./proof";
+import { parseProofVideos, parseProofExtras, type ProofVideo, type ProofExtra } from "./proof";
 import { parseSourceText, parseGoalThreadId, parseTaskDescription, taskNumberFromTitle } from "./parse";
 
 export type ReportStatus = "done" | "in_progress" | "waiting" | "todo";
@@ -31,6 +31,8 @@ export interface ReportTask {
   emailAnchor: string | null;
   /** Snap Shoot Share proof videos (validated, allow-listed host only). */
   videos: ProofVideo[];
+  /** Proof images and Agent Swarm run links (validated, allow-listed hosts only). */
+  extras: ProofExtra[];
 }
 
 export interface ReportGroup {
@@ -51,6 +53,8 @@ export interface ReportEmail {
   sections: EmailSection[];
   /** Attachments of this message that are listed by filename only (not shown). */
   listedAttachments: string[];
+  /** The thread's mailbox is a Gmail account (so the card may say Gmail). */
+  gmail: boolean;
   tasks: Array<{ anchor: string; title: string }>;
 }
 
@@ -106,6 +110,8 @@ export interface EmailSourceMessage {
   at: string | null; // ISO timestamp
   sender: string | null;
   attachments?: EmailAttachmentInput[];
+  /** Mailbox provider of the thread ("gmail", "imap_smtp", "microsoft"); only "gmail" is ever shown. */
+  provider?: string | null;
 }
 
 const MAX_TITLE = 200;
@@ -364,6 +370,7 @@ export function buildReport(input: {
       blocker: t.completed ? null : parsed.blocker,
       emailAnchor,
       videos: parseProofVideos(t.description),
+      extras: parseProofExtras(t.description),
     };
     if (msg) {
       const use = emailUse.get(msg.id)!;
@@ -445,6 +452,7 @@ export function buildReport(input: {
         body,
         sections,
         listedAttachments: listed,
+        gmail: msg.provider === "gmail",
         tasks,
       };
     });
@@ -514,6 +522,8 @@ export async function authorizeReferencedThreads(
   projectId: string,
   threadIds: string[],
   opts: Pick<LoadReportOptions, "createdBy" | "canReadThread">,
+  /** Filled with the allowed threads whose mailbox provider is Gmail. */
+  providers?: Map<string, string | null>,
 ): Promise<string[]> {
   if (!opts.createdBy || threadIds.length === 0) return [];
 
@@ -531,7 +541,7 @@ export async function authorizeReferencedThreads(
 
   const [linksRes, boxRes] = await Promise.all([
     admin.from("email_thread_projects").select("thread_id,project_id").in("thread_id", rows.map((r) => r.id)),
-    admin.from("mailboxes").select("id,organization_id").in("id", [...new Set(rows.map((r) => r.mailbox_id))]),
+    admin.from("mailboxes").select("id,organization_id,provider").in("id", [...new Set(rows.map((r) => r.mailbox_id))]),
   ]);
   if (linksRes.error || boxRes.error) throw new Error("report thread scope load failed");
 
@@ -544,6 +554,7 @@ export async function authorizeReferencedThreads(
   };
   for (const r of rows) add(r.id, r.project_id);
   for (const l of linksRes.data ?? []) add(l.thread_id, l.project_id);
+  const boxProvider = new Map<string, string | null>((boxRes.data ?? []).map((b: any) => [b.id, typeof b.provider === "string" ? b.provider : null]));
   const boxOrg = new Map<string, string | null>((boxRes.data ?? []).map((b: any) => [b.id, b.organization_id ?? null]));
 
   const allProjects = [...new Set([...projectsOf.values()].flatMap((s) => [...s]))];
@@ -564,7 +575,10 @@ export async function authorizeReferencedThreads(
     } catch {
       ok = false; // fail closed
     }
-    if (ok) allowed.push(r.id);
+    if (ok) {
+      allowed.push(r.id);
+      providers?.set(r.id, boxProvider.get(r.mailbox_id) ?? null);
+    }
     if (allowed.length >= MAX_THREADS) break;
   }
   return allowed;
@@ -624,7 +638,8 @@ export async function loadClientReport(
     if (id && UUID_RE.test(id)) referenced.add(id);
   }
 
-  const threadIds = await authorizeReferencedThreads(admin, projectId, [...referenced].sort(), opts);
+  const providerOf = new Map<string, string | null>();
+  const threadIds = await authorizeReferencedThreads(admin, projectId, [...referenced].sort(), opts, providerOf);
 
   let emailMessages: EmailSourceMessage[] = [];
   if (threadIds.length > 0) {
@@ -660,6 +675,7 @@ export async function loadClientReport(
       at: r.sent_at ?? r.received_at ?? r.created_at ?? null,
       sender: names.get(r.id) ?? null,
       attachments: attachmentsFromMetadata({ attachments: r.attachments }),
+      provider: providerOf.get(r.thread_id) ?? null,
     }));
   }
 
