@@ -20,6 +20,9 @@ export const NOT_FOUND_HEADERS: Record<string, string> = {
 /** Exactly /report/<one segment>, optional trailing slash. */
 export const REPORT_PATH_RE = /^\/report\/[^/]+\/?$/;
 
+/** Exactly /report/<43-char token>/unlock: the only mutation path under /report (POST only). */
+export const REPORT_UNLOCK_PATH_RE = /^\/report\/[A-Za-z0-9_-]{43}\/unlock$/;
+
 export function notFoundResponse(init?: { status?: number; headers?: Record<string, string> }): Response {
   return new Response(NOT_FOUND_HTML, {
     status: init?.status ?? 404,

@@ -4,7 +4,7 @@ import { authenticate } from "@/src/vendor/tpc-auth/authenticate";
 import { refresh as refreshTokens } from "@/src/vendor/tpc-auth/oidc";
 import { TPC_CLIENT_ID, TPC_RESOURCE } from "@/src/vendor/tpc-auth/config";
 import type { AuthContext } from "@/src/vendor/tpc-auth/types";
-import { REPORT_PATH_RE, notFoundResponse } from "@/lib/client-report/not-found";
+import { REPORT_PATH_RE, REPORT_UNLOCK_PATH_RE, notFoundResponse } from "@/lib/client-report/not-found";
 import { getCanonicalRedirectUrl } from "@/lib/auth/canonical-host";
 
 // TPC Auth session cookies. Duplicated (not imported) from
@@ -232,7 +232,9 @@ export async function middleware(request: NextRequest) {
   // /report/... path gets the same hardened 404 as an invalid token, never a
   // login redirect and never the app-wide headers.
   if (pathname.startsWith("/report/")) {
-    if (REPORT_PATH_RE.test(pathname)) return NextResponse.next();
+    if (REPORT_PATH_RE.test(pathname) && request.method !== "POST") return NextResponse.next();
+    // The one mutation under /report: the passcode check. POST only, exact path.
+    if (request.method === "POST" && REPORT_UNLOCK_PATH_RE.test(pathname)) return NextResponse.next();
     return notFoundResponse() as NextResponse;
   }
 

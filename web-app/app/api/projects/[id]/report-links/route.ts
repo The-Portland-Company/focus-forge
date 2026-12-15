@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireViewerOrUnauthorized } from "@/lib/auth/require-viewer";
 import { requireProjectAdmin } from "@/lib/api/authz";
 import { getAdminClient } from "@/lib/supabase/admin";
-import { generateReportToken, hashReportToken } from "@/lib/client-report/token";
+import { generateReportToken, hashReportToken, normalizeAccessMode } from "@/lib/client-report/token";
+import { parseAccessSettings, planAccessUpdate } from "@/lib/client-report/settings";
+import { hashPasscode } from "@/lib/project-share";
 
 // Owner-side management of Client Report links. Authenticated (session) and
 // limited to project owners/managers, verified here on the server. The table
@@ -18,8 +20,14 @@ function toClientLink(row: any) {
     created_at: row.created_at,
     expires_at: row.expires_at,
     last_viewed_at: row.last_viewed_at,
+    access_mode: normalizeAccessMode(row.access_mode),
+    allowed_emails: Array.isArray(row.allowed_emails) ? row.allowed_emails : [],
+    // Only whether one is set. The passcode and its hash are never returned.
+    has_passcode: !!row.passcode_hash,
   };
 }
+
+const LINK_COLUMNS = "id,created_at,expires_at,last_viewed_at,access_mode,allowed_emails,passcode_hash";
 
 async function authorize(projectId: string) {
   if (!UUID_RE.test(projectId)) {
@@ -47,7 +55,7 @@ export async function GET(
 
     const { data, error } = await getAdminClient()
       .from("project_report_links")
-      .select("id,created_at,expires_at,last_viewed_at")
+      .select(LINK_COLUMNS)
       .eq("project_id", projectId)
       .is("revoked_at", null)
       .order("created_at", { ascending: false });
@@ -81,6 +89,12 @@ export async function POST(
         ? new Date(Date.now() + Math.floor(days) * 86_400_000).toISOString()
         : null;
 
+    const parsed = parseAccessSettings(body);
+    if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+    // New links default to members-only unless the owner picks another mode.
+    const plan = planAccessUpdate({ access_mode: "members", ...parsed.value }, null, hashPasscode);
+    if ("error" in plan) return NextResponse.json({ error: plan.error }, { status: 400 });
+
     const admin = getAdminClient();
     const { count } = await admin
       .from("project_report_links")
@@ -102,8 +116,9 @@ export async function POST(
         token_hash: hashReportToken(token),
         created_by: auth.user!.id,
         expires_at: expiresAt,
+        ...plan.patch,
       })
-      .select("id,created_at,expires_at,last_viewed_at")
+      .select(LINK_COLUMNS)
       .single();
     if (error || !data) throw error ?? new Error("insert failed");
 

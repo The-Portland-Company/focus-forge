@@ -30,10 +30,14 @@ test("only route.ts exists under app/report and it has no write verbs in source"
     }
   };
   walk(dir);
-  assert.deepEqual(files.map((f) => path.basename(f)), ["route.ts"]);
-  const src = fs.readFileSync(files[0], "utf8");
-  assert.doesNotMatch(src, /export\s+(async\s+)?(function|const)\s+(POST|PUT|PATCH|DELETE)\b/);
-  assert.doesNotMatch(src, /dangerouslySetInnerHTML|"use client"/);
+  assert.deepEqual(files.map((f) => path.relative(dir, f)).sort(), [path.join("[token]", "route.ts"), path.join("[token]", "unlock", "route.ts")].sort());
+  // GET report route: no write verbs. The unlock route is POST only (the single mutation).
+  const get = fs.readFileSync(path.join(dir, "[token]", "route.ts"), "utf8");
+  assert.doesNotMatch(get, /export\s+(async\s+)?(function|const)\s+(POST|PUT|PATCH|DELETE)\b/);
+  const unlock = fs.readFileSync(path.join(dir, "[token]", "unlock", "route.ts"), "utf8");
+  assert.match(unlock, /export\s+async\s+function\s+POST\b/);
+  assert.doesNotMatch(unlock, /export\s+(async\s+)?(function|const)\s+(GET|PUT|PATCH|DELETE)\b/);
+  for (const src of [get, unlock]) assert.doesNotMatch(src, /dangerouslySetInnerHTML|"use client"/);
 });
 
 test("render source never uses dangerouslySetInnerHTML", () => {
@@ -128,7 +132,8 @@ test("email body is escaped plain text and wrapped in email_off; anchors link bo
   assert.match(html, /<!--email_off-->[\s\S]*<!--\/email_off-->/);
   assert.match(html, /Hi &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;quotes&quot;/);
   assert.match(html, /id="email-abcd1234"/);
-  assert.match(html, /href="#email-abcd1234"/); // task -> email
+  assert.match(html, /href="#ask-task-\d+"[^>]*>What you asked/); // task -> modal
+  assert.match(html, /<div class="modal" id="ask-task-\d+" role="dialog" aria-modal="true" aria-labelledby="ask-task-\d+-t">/);
   assert.match(html, /id="task-1"/);
   assert.match(html, /href="#task-1"/); // title, what was done, email back-link
   assert.doesNotMatch(html, /href="https?:\/\/mail\.google/);
@@ -219,8 +224,10 @@ test("anchorId guard: only [a-z0-9-] up to 64 chars, otherwise a harmless fallba
 });
 
 test("route passes the link creator and the app access check into the report loader", () => {
+  const handler = fs.readFileSync(path.join(process.cwd(), "lib", "client-report", "handlers.ts"), "utf8");
+  assert.match(handler, /createdBy:\s*link\.created_by/);
+  assert.match(handler, /canReadThread:\s*deps\.canReadThread/);
   const src = fs.readFileSync(path.join(process.cwd(), "app", "report", "[token]", "route.ts"), "utf8");
-  assert.match(src, /createdBy:\s*link\.created_by/);
   assert.match(src, /canReadThread:\s*userCanReadThread/);
   assert.match(src, /import \{ userCanReadThread \} from "@\/lib\/email-inbox\/server"/);
 });
