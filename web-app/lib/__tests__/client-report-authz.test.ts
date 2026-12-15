@@ -109,6 +109,7 @@ test("loader: inbound only, explicit columns without addresses", async () => {
   await loadClientReport(fake(world(), log), P, { createdBy: "u1", canReadThread: canRead([]) });
   assert.ok(log.some((c) => c.table === "email_messages" && c.eq?.[0] === "direction" && c.eq?.[1] === "inbound"));
   for (const c of log.filter((x) => x.cols && x.table.startsWith("email_"))) {
-    assert.doesNotMatch(c.cols, /email_address|raw_headers|metadata_json|\*/);
+    // Only the attachments array of metadata_json may be selected (it also holds addresses).
+    assert.doesNotMatch(c.cols.replace("attachments:metadata_json->attachments", ""), /email_address|raw_headers|metadata_json|\*/);
   }
 });

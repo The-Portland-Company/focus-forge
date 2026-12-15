@@ -69,6 +69,8 @@ const REPORT: ClientReport = {
       date: "2026-12-12",
       sender: "Ricky <script>x</script>",
       body: "Hi <img src=x onerror=alert(1)> & \"quotes\"\nsecond line",
+      sections: [{ kind: "body", heading: null, text: "Hi <img src=x onerror=alert(1)> & \"quotes\"\nsecond line" }],
+      listedAttachments: [],
       tasks: [{ anchor: "task-1", title: "<img src=x onerror=alert(1)>" }],
     },
   ],
@@ -244,16 +246,25 @@ test("dates column: three dates in short format, dash when missing, request date
   assert.doesNotMatch(html, /What you asked[^<]*12 December/);
 });
 
-test("every row shares one grid: the answer cell is always present (spacer when empty)", () => {
-  const html = renderReportHtml(REPORT);
+test("grid class selection: six columns only when some request has a blocker, else five with no reserved cell", () => {
+  const withBlocker = { ...REPORT, needsAnswer: [REPORT.groups[0].tasks.find((t) => t.blocker)!] };
+  const html = renderReportHtml(withBlocker);
+  assert.match(html, /<main class="has-need">/);
   const rows = html.match(/<li class="task[^"]*"[\s\S]*?<\/li>/g) ?? [];
   assert.equal(rows.length, 2);
   for (const r of rows) assert.equal((r.match(/<div class="cell/g) ?? []).length, 6, "six cells per row");
   assert.match(rows[0], /class="cell spacer" aria-hidden="true"/);
-  assert.doesNotMatch(rows[0], /Needs your answer/);
   assert.match(rows[1], /Needs your answer/);
-  assert.doesNotMatch(html, /has-blk/);
-  assert.match(REPORT_CSS, /\.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.4fr\) minmax\(0,1\.4fr\) 11\.5rem minmax\(0,1fr\)/);
+  assert.match(REPORT_CSS, /\.has-need \.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.4fr\) minmax\(0,1\.4fr\) 11\.5rem minmax\(0,1fr\)\}/);
+
+  const noBlockers = {
+    ...REPORT, needsAnswer: [],
+    groups: REPORT.groups.map((g) => ({ ...g, tasks: g.tasks.map((t) => ({ ...t, blocker: null })) })),
+  };
+  const plain = renderReportHtml(noBlockers);
+  assert.doesNotMatch(plain.replace(/<style>[\s\S]*?<\/style>/, ""), /has-need|class="cell spacer"|Needs your answer/);
+  for (const r of plain.match(/<li class="task[^"]*"[\s\S]*?<\/li>/g) ?? []) assert.equal((r.match(/<div class="cell/g) ?? []).length, 5, "five cells per row");
+  assert.match(REPORT_CSS, /\.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.5fr\) minmax\(0,1\.5fr\) 11\.5rem;/);
 });
 
 test("source-email back-links are a wrapping flex list with separators, never one nowrap run", () => {

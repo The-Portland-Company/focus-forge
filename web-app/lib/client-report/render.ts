@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { formatShortDay } from "./dates";
+import { findHighlights, type HighlightRange } from "./highlight";
 import { STATUS_LABEL, type ClientReport, type ReportEmail, type ReportTask } from "./build";
 
 /**
@@ -164,14 +165,21 @@ h3 a:hover{text-decoration:underline}
 a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .modal{display:none;position:fixed;inset:0;z-index:50;align-items:center;justify-content:center;padding:1rem}
 .modal:target{display:flex}
+.modal:has(:target){display:flex}
 body:has(.modal:target){overflow:hidden}
+body:has(.modal :target){overflow:hidden}
 .modal .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.72)}
 .modal .sheet{position:relative;display:flex;flex-direction:column;width:100%;max-width:44rem;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .modal .head{display:flex;gap:1rem;justify-content:space-between;align-items:flex-start;padding:1rem 1.25rem;border-bottom:1px solid var(--border)}
 .modal .head h2{margin:0;padding:0;border:0;font-size:1.05rem;min-width:0}
 .modal .head .meta{margin:.2rem 0 0}
 .modal .close{flex:none;padding:.3rem .8rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--muted);color:var(--foreground);text-decoration:none;font-size:.85rem}
-.modal .mbody{margin:0;padding:1rem 1.25rem;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;min-height:0}
+.modal .mbody{margin:0;padding:1rem 1.25rem;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;min-height:0}
+.msec{white-space:pre-wrap}
+.att{margin:1.5rem 0 .5rem;padding:.4rem 0 0;border:0;border-top:1px solid var(--border);font-size:.9rem;color:var(--muted-foreground)}
+.listed{margin:1.25rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
+mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2px var(--ask-edge);border-radius:3px;scroll-margin-top:4rem}
+.jump{display:inline-block;margin:.4rem 0 0;font-size:.85rem}
 .gate{max-width:26rem;margin:15vh auto 0;padding:1.5rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
 .gate h1{font-size:1.2rem;margin:.75rem 0 .5rem}
 .gate label{display:block;margin:1rem 0 .35rem;font-size:.85rem;color:var(--muted-foreground)}
@@ -184,8 +192,9 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .modal .sheet{max-height:calc(100dvh - 1rem)}
 }
 @media (min-width:64rem){
-.spacer{display:block}
-.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr);align-items:start;gap:1rem}
+.has-need .spacer{display:block}
+.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) 11.5rem;align-items:start;gap:1rem}
+.has-need .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr)}
 .task>.cell.pillcell{padding-top:.1rem}
 }
 @media print{
@@ -212,24 +221,68 @@ function modalId(task: ReportTask): string {
   return `ask-${anchorId(task.anchor)}`;
 }
 
+function sectionHtml(text: string, ranges: HighlightRange[], idFor: (n: number) => string): string {
+  if (ranges.length === 0) return escapeHtml(text);
+  let out = "";
+  let pos = 0;
+  for (const r of ranges) {
+    if (r.start < pos) continue;
+    out += escapeHtml(text.slice(pos, r.start));
+    out += `<mark id="${idFor(0)}">${escapeHtml(text.slice(r.start, r.end))}</mark>`;
+    pos = r.end;
+  }
+  return out + escapeHtml(text.slice(pos));
+}
+
+/** The message body, each attachment's text, and filename-only attachments. Marks only when ranges are given. */
+function emailContentHtml(email: ReportEmail, ranges: HighlightRange[], markId: (n: number) => string): string {
+  let n = 0;
+  const parts = email.sections.map((sec, i) => {
+    const mine = ranges.filter((r) => r.section === i);
+    const html = sectionHtml(sec.text, mine, () => markId(n++));
+    const head = sec.heading !== null ? `<h3 class="att">${escapeHtml(sec.heading)}</h3>` : "";
+    return `${head}<div class="msec">${html}</div>`;
+  });
+  if (email.listedAttachments.length > 0) {
+    parts.push(`<p class="listed">Also attached (not shown): ${email.listedAttachments.map(escapeHtml).join(", ")}</p>`);
+  }
+  return parts.join("");
+}
+
+function highlightsFor(task: ReportTask, email: ReportEmail): HighlightRange[] {
+  return findHighlights(email.sections, task.clientWording);
+}
+
+function markIdFor(task: ReportTask): (n: number) => string {
+  const base = `mk-${anchorId(task.anchor)}`;
+  return (n) => (n === 0 ? base : `${base}-${n + 1}`);
+}
+
 function renderModal(task: ReportTask, email: ReportEmail): string {
   const id = modalId(task);
   const back = `#${anchorId(task.anchor)}`;
   const date = formatReportDate(email.date);
+  const ranges = highlightsFor(task, email);
+  const markId = markIdFor(task);
   return (
     `<div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-t">` +
     `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
     `<div class="sheet"><div class="head"><div><h2 id="${id}-t">${escapeHtml(email.subject)}</h2>` +
-    `<p class="meta">${escapeHtml(email.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p></div>` +
-    `<a class="close" href="${back}">Close</a></div>` +
-    `<div class="mbody">${escapeHtml(email.body)}</div></div></div>`
+    `<p class="meta">${escapeHtml(email.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
+    (ranges.length > 0 ? `<a class="jump" href="#${markId(0)}">Jump to your request</a>` : "") +
+    `</div><a class="close" href="${back}">Close</a></div>` +
+    `<div class="mbody">${emailContentHtml(email, ranges, markId)}</div></div></div>`
   );
+}
+
+function hasMark(task: ReportTask, email: ReportEmail | undefined): boolean {
+  return !!email && highlightsFor(task, email).length > 0;
 }
 
 /** Total bytes of duplicated email text allowed in modals before falling back to links. */
 const MAX_MODAL_BYTES = 1_500_000;
 
-function item(task: ReportTask, modal: boolean): string {
+function item(task: ReportTask, modal: boolean, marked = false, needCol = false): string {
   const a = anchorId(task.anchor);
   const { num, rest } = splitNumber(task.title);
   const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
@@ -238,7 +291,7 @@ function item(task: ReportTask, modal: boolean): string {
   // otherwise it jumps to the "Source emails" section at the bottom.
   const askedLabel = task.emailAnchor
     ? modal
-      ? `<a href="#${modalId(task)}" aria-haspopup="dialog">What you asked</a> (open email)`
+      ? `<a href="#${marked ? markIdFor(task)(0) : modalId(task)}" aria-haspopup="dialog">What you asked</a> (open email)`
       : `<a href="#${anchorId(task.emailAnchor)}">What you asked</a> (see email)`
     : "What you asked";
   const askedCell = task.clientWording
@@ -259,7 +312,9 @@ function item(task: ReportTask, modal: boolean): string {
   // is nothing to answer it is an empty, hidden-from-AT spacer (display:none on mobile).
   const blkCell = task.blocker
     ? `<div class="cell"><span class="lab">Needs your answer</span><div class="blk">${text(task.blocker)}</div></div>`
-    : `<div class="cell spacer" aria-hidden="true"></div>`;
+    : needCol
+      ? `<div class="cell spacer" aria-hidden="true"></div>`
+      : "";
 
   return (
     `<li class="task s-${task.status}" id="${a}">` +
@@ -287,7 +342,10 @@ export function renderReportHtml(report: ClientReport): string {
   // is spent; later requests link to the "Source emails" section instead.
   const emailByAnchor = new Map(report.emails.map((e) => [e.anchor, e]));
   const modals: string[] = [];
+  // The sixth ("Needs your answer") column exists only when some request has a blocker.
+  const needCol = report.needsAnswer.length > 0;
   const withModal = new Set<string>();
+  const markedTasks = new Set<string>();
   let modalBytes = 0;
   for (const g of report.groups) {
     for (const t of g.tasks) {
@@ -298,13 +356,14 @@ export function renderReportHtml(report: ClientReport): string {
       modalBytes += html.length;
       modals.push(html);
       withModal.add(t.anchor);
+      if (hasMark(t, e)) markedTasks.add(t.anchor);
     }
   }
   const groups = report.groups
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map((t) => item(t, withModal.has(t.anchor)))
+          .map((t) => item(t, withModal.has(t.anchor), markedTasks.has(t.anchor), needCol))
           .join("")}</ul></section>`,
     )
     .join("");
@@ -317,7 +376,7 @@ export function renderReportHtml(report: ClientReport): string {
             return (
               `<article class="email" id="${anchorId(e.anchor)}"><h3>${escapeHtml(e.subject)}</h3>` +
               `<p class="meta">${escapeHtml(e.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
-              `<div class="body">${escapeHtml(e.body)}</div>` +
+              `<div class="body">${emailContentHtml(e, [], () => "")}</div>` +
               `<div class="back">Requests from this email:<ul class="backlist">${e.tasks
                 .map((t) => `<li><a href="#${anchorId(t.anchor)}">${escapeHtml(t.title)}</a></li>`)
                 .join("")}</ul></div></article>`
@@ -335,7 +394,7 @@ export function renderReportHtml(report: ClientReport): string {
     `<meta name="color-scheme" content="dark light">` +
     `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">` +
     `<title>${escapeHtml(`${report.projectName} - report`)}</title><style>${REPORT_CSS}</style></head>` +
-    `<body><!--email_off--><main><header><div class="brand">${LOGO_SVG}<span>Focus: Forge</span></div>` +
+    `<body><!--email_off--><main${needCol ? ' class="has-need"' : ""}><header><div class="brand">${LOGO_SVG}<span>Focus: Forge</span></div>` +
     `<h1>${escapeHtml(report.projectName)}</h1>` +
     `<p class="meta">Report generated ${escapeHtml(generated)}</p>` +
     `<div class="summary"><strong>${report.done} of ${report.total} complete</strong>` +

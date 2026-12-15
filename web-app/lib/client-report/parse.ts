@@ -201,3 +201,45 @@ export function parseTaskDescription(description: string | null | undefined): Pa
 export function parseGoalThreadId(description: string | null | undefined): string | null {
   return parseTaskDescription(description).threadId;
 }
+
+export const MAX_SOURCE_TEXT = 20000;
+
+/**
+ * Interim path for notes that live in an email attachment Forge has not
+ * extracted: an owner-written block in a goal (or task) description,
+ *
+ *   Source text: 12.12.26 Notes.docx
+ *     - First bullet the client wrote
+ *     - Second bullet
+ *
+ * The text after the colon is an optional title; the indented lines (tab or 2+
+ * spaces; blank lines inside the block are allowed when more indented lines
+ * follow) are the content. Flush-left lines end the block. Only this labelled
+ * block is read; nothing else in the description is.
+ */
+export function parseSourceText(description: string | null | undefined): { title: string | null; text: string } | null {
+  if (!description || typeof description !== "string") return null;
+  const lines = description.slice(0, 80000).replace(/\r\n?/g, "\n").split("\n");
+  const head = lines.findIndex((l) => /^[\s>*\-•]*(?:\*\*)?source text(?:\*\*)?\s*:/i.test(l));
+  if (head < 0) return null;
+  const title = lines[head].replace(/^[\s>*\-•]*(?:\*\*)?source text(?:\*\*)?\s*:/i, "").replace(/\*\*/g, "").trim();
+  const body: string[] = [];
+  for (let i = head + 1; i < lines.length; i++) {
+    const raw = lines[i];
+    if (!raw.trim()) {
+      // A blank line continues the block only if an indented line follows.
+      const next = lines.slice(i + 1).find((l) => l.trim());
+      if (next !== undefined && /^(\t| {2,})\S/.test(next)) body.push("");
+      else break;
+      continue;
+    }
+    if (!/^(\t| {2,})\S/.test(raw)) break;
+    body.push(raw.replace(/^(?:\t| {2})/, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trimEnd());
+  }
+  // Remove the common indent.
+  const indents = body.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)![0].length);
+  const cut = indents.length ? Math.min(...indents) : 0;
+  const text = body.map((l) => l.slice(cut)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (!text) return null;
+  return { title: title ? title.slice(0, 120) : null, text: text.slice(0, MAX_SOURCE_TEXT) };
+}
