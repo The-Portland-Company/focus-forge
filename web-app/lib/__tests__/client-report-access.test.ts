@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   decideAccess, emailAllowed, makeUnlockCookieValue, isUnlockCookieValid, makeFormToken, isFormTokenValid,
-  isSameOriginPost, lockMsForFailures, isLocked, UNLOCK_COOKIE, NONCE_COOKIE,
+  isSameOriginPost, UNLOCK_COOKIE, NONCE_COOKIE,
   type ReportViewer,
 } from "../client-report/access";
 import { handleReportGet, handleUnlockPost, cookieFrom, type ReportDeps } from "../client-report/handlers";
@@ -125,23 +125,41 @@ test("form token is bound to the link, the browser nonce and an expiry", () => {
   assert.equal(isFormTokenValid(undefined, nonce, th, NOW), false);
 });
 
-test("lockout schedule: every 5th failure locks, doubling up to 6 hours", () => {
-  assert.equal(lockMsForFailures(1), 0);
-  assert.equal(lockMsForFailures(4), 0);
-  assert.equal(lockMsForFailures(5), 15 * 60_000);
-  assert.equal(lockMsForFailures(10), 30 * 60_000);
-  assert.equal(lockMsForFailures(15), 60 * 60_000);
-  assert.equal(lockMsForFailures(100), 6 * 60 * 60_000);
-  assert.equal(isLocked({ passcode_locked_until: new Date(NOW.getTime() + 1000).toISOString() }, NOW), true);
-  assert.equal(isLocked({ passcode_locked_until: new Date(NOW.getTime() - 1000).toISOString() }, NOW), false);
-  assert.equal(isLocked({ passcode_locked_until: "not a date" }, NOW), true); // fails closed
-});
-
 // ---- handlers (fake database) ----------------------------------------------
 
 type Row = Record<string, any>;
-function fakeDb(tables: Record<string, Row[]>, updates: any[] = []) {
+function fakeDb(tables: Record<string, Row[]>, updates: any[] = [], now: () => Date = () => NOW) {
   return {
+    async rpc(fn: string, args: { p_link_id: string }) {
+      const row = (tables.project_report_links ?? []).find((r) => r.id === args.p_link_id);
+      const t = now().getTime();
+      updates.push({ rpc: fn, id: args.p_link_id });
+      if (fn === "report_link_begin_attempt") {
+        if (!row) return { data: [{ allowed: false }], error: null };
+        if (row.passcode_locked_until && new Date(row.passcode_locked_until).getTime() > t) return { data: [{ allowed: false }], error: null };
+        if (!row.passcode_window_started || new Date(row.passcode_window_started).getTime() <= t - 15 * 60_000) {
+          row.passcode_window_started = new Date(t).toISOString(); row.passcode_window_attempts = 1;
+          return { data: [{ allowed: true }], error: null };
+        }
+        if ((row.passcode_window_attempts ?? 0) >= 10) {
+          row.passcode_locked_until = new Date(new Date(row.passcode_window_started).getTime() + 15 * 60_000).toISOString();
+          return { data: [{ allowed: false }], error: null };
+        }
+        row.passcode_window_attempts += 1;
+        return { data: [{ allowed: true }], error: null };
+      }
+      if (fn === "report_link_register_failure" && row) {
+        row.passcode_failures += 1;
+        const locked = row.passcode_locked_until && new Date(row.passcode_locked_until).getTime() > t;
+        if (!locked && row.passcode_failures >= 5) {
+          row.passcode_locked_until = new Date(t + Math.min(15, 2 ** Math.min(row.passcode_failures - 5, 10)) * 60_000).toISOString();
+        }
+      }
+      if (fn === "report_link_clear_attempts" && row) {
+        Object.assign(row, { passcode_failures: 0, passcode_locked_until: null, passcode_window_started: null, passcode_window_attempts: 0 });
+      }
+      return { data: null, error: null };
+    },
     from(table: string) {
       const filters: Array<(r: Row) => boolean> = [];
       let patch: Row | null = null;
@@ -171,7 +189,7 @@ function world(mode: ReportLinkRow["access_mode"], extra: Row = {}) {
   const row: Row = {
     id: "l1", project_id: P, token_hash: hashReportToken(token), expires_at: null, revoked_at: null, created_by: null,
     access_mode: mode, allowed_emails: [], passcode_hash: mode === "passcode" ? hashPasscode(PASSCODE) : null,
-    passcode_version: 1, passcode_failures: 0, passcode_locked_until: null, ...extra,
+    passcode_version: 1, passcode_failures: 0, passcode_locked_until: null, passcode_window_started: null, passcode_window_attempts: 0, ...extra,
   };
   const updates: any[] = [];
   const tables = {
@@ -299,24 +317,111 @@ test("POST unlock: wrong passcode, revoked link, unknown link and members-mode l
   assert.match(results[0], /did not work, or there were too many attempts/);
 });
 
-test("POST unlock: failures are counted, the 5th locks the link, and a locked link refuses even the right passcode with the same answer", async () => {
+test("POST unlock: parallel wrong guesses are all counted or refused; never more than the window allows", async () => {
   const w = world("passcode");
-  for (let i = 1; i <= 5; i++) {
-    const r = await handleUnlockPost(postFor(w, "wrong-passcode-" + i), w.token, udeps(w));
-    assert.equal(r.status, 401);
-    assert.equal(w.row.passcode_failures, i);
-  }
-  assert.ok(w.row.passcode_locked_until && new Date(w.row.passcode_locked_until) > NOW);
+  const N = 40;
+  const results = await Promise.all(
+    Array.from({ length: N }, (_, i) => handleUnlockPost(postFor(w, "wrong-guess-" + i), w.token, udeps(w))),
+  );
+  assert.equal(results.every((r) => r.status === 401), true);
+  const reserved = w.updates.filter((u: any) => u.rpc === "report_link_begin_attempt" && u.id === "l1").length;
+  const counted = w.row.passcode_failures;
+  assert.equal(reserved, N);
+  // At most 10 guesses per window ever reach the passcode check; every one of those is counted.
+  assert.ok(counted <= 10, `counted ${counted}`);
+  assert.equal(w.row.passcode_window_attempts, 10);
+  assert.ok(w.row.passcode_locked_until, "link is locked");
+  // Locked: even the right passcode is refused with the same answer and sets no cookie.
   const locked = await handleUnlockPost(postFor(w, PASSCODE), w.token, udeps(w));
   assert.equal(locked.status, 401);
   assert.equal(locked.headers.get("set-cookie")?.startsWith(UNLOCK_COOKIE) ?? false, false);
-  assert.equal(w.row.passcode_failures, 5); // locked attempts are not counted
-  // once the lock lapses the right passcode works and resets the counter
-  w.row.passcode_locked_until = new Date(NOW.getTime() - 1000).toISOString();
-  const ok = await handleUnlockPost(postFor(w, PASSCODE), w.token, udeps(w));
+});
+
+test("POST unlock: the lock is capped at 15 minutes and further attempts while locked do not extend it", async () => {
+  const w = world("passcode");
+  for (let i = 0; i < 12; i++) await handleUnlockPost(postFor(w, "wrong-guess-" + i), w.token, udeps(w));
+  const lockedUntil = w.row.passcode_locked_until;
+  assert.ok(new Date(lockedUntil as string).getTime() <= NOW.getTime() + 15 * 60_000);
+  for (let i = 0; i < 50; i++) await handleUnlockPost(postFor(w, "again-" + i), w.token, udeps(w));
+  assert.equal(w.row.passcode_locked_until, lockedUntil);
+  const failures = w.row.passcode_failures;
+  await handleUnlockPost(postFor(w, "again"), w.token, udeps(w));
+  assert.equal(w.row.passcode_failures, failures); // not counted while locked
+  // after the cap passes the right passcode works and clears everything
+  const later = new Date(NOW.getTime() + 16 * 60_000);
+  const w2 = { ...w, admin: fakeDb({ project_report_links: [w.row], projects: [], goals: [], tasks: [] }, [], () => later) };
+  const { formToken, nonce } = makeFormToken(hashReportToken(w.token), later);
+  const req = new Request(`https://forge.example.com/report/${w.token}/unlock`, {
+    method: "POST",
+    headers: { host: "forge.example.com", origin: "https://forge.example.com", "content-type": "application/x-www-form-urlencoded", cookie: `${NONCE_COOKIE}=${nonce}` },
+    body: new URLSearchParams({ ft: formToken, passcode: PASSCODE }).toString(),
+  });
+  const ok = await handleUnlockPost(req, w.token, { admin: w2.admin, allow: () => true, clientIp: null, now: later });
   assert.equal(ok.status, 303);
   assert.equal(w.row.passcode_failures, 0);
   assert.equal(w.row.passcode_locked_until, null);
+});
+
+test("POST unlock: consecutive failures back off from the 5th (1,2,4... minutes, cap 15)", async () => {
+  const w = world("passcode");
+  for (let i = 1; i <= 4; i++) await handleUnlockPost(postFor(w, "bad-" + i), w.token, udeps(w));
+  assert.equal(w.row.passcode_failures, 4);
+  assert.equal(w.row.passcode_locked_until, null);
+  await handleUnlockPost(postFor(w, "bad-5"), w.token, udeps(w));
+  assert.equal(new Date(String(w.row.passcode_locked_until)).getTime(), NOW.getTime() + 60_000);
+});
+
+test("POST unlock: the failure path does the same two database calls for real and dummy links (timing)", async () => {
+  const real = world("passcode");
+  const bogus = { ...world("passcode"), token: generateReportToken() };
+  const calls = async (w: ReturnType<typeof world>) => {
+    await handleUnlockPost(postFor(w, "nope-nope"), w.token, udeps(w));
+    return w.updates.map((u: any) => u.rpc);
+  };
+  assert.deepEqual(await calls(real), ["report_link_begin_attempt", "report_link_register_failure"]);
+  assert.deepEqual(await calls(bogus), ["report_link_begin_attempt", "report_link_register_failure"]);
+  const members = world("members");
+  assert.deepEqual(await calls(members), ["report_link_begin_attempt", "report_link_register_failure"]);
+  // and none of them touched a real row except the reserved passcode link
+  assert.equal(members.updates.every((u: any) => u.id === "00000000-0000-0000-0000-000000000000"), true);
+  assert.equal(bogus.updates.every((u: any) => u.id === "00000000-0000-0000-0000-000000000000"), true);
+});
+
+test("POST unlock: a wrong passcode against an unusable link still verifies against the dummy hash", async () => {
+  const w = world("members");
+  // Observable effect: timing of the dummy path is within the same order as the real one.
+  const t0 = process.hrtime.bigint();
+  await handleUnlockPost(postFor(w, "nope-nope"), w.token, udeps(w));
+  const dummyMs = Number(process.hrtime.bigint() - t0) / 1e6;
+  const real = world("passcode");
+  const t1 = process.hrtime.bigint();
+  await handleUnlockPost(postFor(real, "nope-nope"), real.token, udeps(real));
+  const realMs = Number(process.hrtime.bigint() - t1) / 1e6;
+  assert.ok(dummyMs > 5, `dummy path ran scrypt (${dummyMs.toFixed(1)}ms)`);
+  assert.ok(Math.abs(dummyMs - realMs) < Math.max(dummyMs, realMs) * 0.8, `${dummyMs} vs ${realMs}`);
+});
+
+test("signing key: dedicated secret wins, HKDF fallback from the service key, fails closed with neither", () => {
+  const l = link({ access_mode: "passcode" });
+  const prevS = process.env.REPORT_SIGNING_SECRET;
+  const prevK = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try {
+    const viaKey = makeUnlockCookieValue(l, NOW);
+    process.env.REPORT_SIGNING_SECRET = "a-dedicated-secret-of-enough-length";
+    const viaDedicated = makeUnlockCookieValue(l, NOW);
+    assert.notEqual(viaKey, viaDedicated);
+    assert.equal(isUnlockCookieValid(viaDedicated, l, NOW), true);
+    assert.equal(isUnlockCookieValid(viaKey, l, NOW), false); // different key
+    delete process.env.REPORT_SIGNING_SECRET;
+    assert.equal(isUnlockCookieValid(viaKey, l, NOW), true);
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    assert.throws(() => makeUnlockCookieValue(l, NOW), /unavailable/);
+    assert.throws(() => makeFormToken("h", NOW), /unavailable/);
+    assert.throws(() => isUnlockCookieValid(viaKey, l, NOW), /unavailable/);
+  } finally {
+    if (prevS === undefined) delete process.env.REPORT_SIGNING_SECRET; else process.env.REPORT_SIGNING_SECRET = prevS;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = prevK;
+  }
 });
 
 test("POST unlock: CSRF failures are refused before any passcode work", async () => {
@@ -391,18 +496,29 @@ test("report build: scrubbing applies only in public mode", () => {
   assert.doesNotMatch(gated, /earlier owner reply|Owner &lt;/);
 });
 
-test("GET: access mode drives scrubbing end to end (public scrubbed, members full)", async () => {
-  for (const [mode, scrubbed] of [["public", true], ["members", false]] as const) {
-    const w = world(mode);
+test("GET handler: scrubbing applies only to public links (public scrubbed; members, emails, passcode-unlocked full)", async () => {
+  const T1 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1";
+  for (const mode of ["public", "members", "emails", "passcode"] as const) {
+    const w = world(mode, { created_by: "creator", allowed_emails: ["a@x.com"] });
     const tables: Record<string, Row[]> = {
       project_report_links: [w.row],
-      projects: [{ id: P, name: "Proj", deleted_at: null }],
+      projects: [{ id: P, name: "Proj", deleted_at: null, organization_id: "O1", project_organizations: [] }],
       goals: [],
-      tasks: [{ project_id: P, name: "#1 Fix", completed: false, goal_id: null, parent_id: null, deleted_at: null, description: "REQUEST #1 (R, 2026-12-12)\nClient wording: \"x\"" }],
+      tasks: [{ project_id: P, name: "#1 Fix", completed: false, goal_id: null, parent_id: null, deleted_at: null, created_at: "2026-12-12T00:00:00Z",
+        description: `REQUEST #1 (R, 2026-12-12)\nClient wording: "x"\nSource email: https://x (Forge thread ${T1})` }],
+      email_threads: [{ id: T1, project_id: P, mailbox_id: "mb", created_at: "2026-12-01" }],
+      email_messages: [{ id: "m1", thread_id: T1, direction: "inbound", subject: "S", body_text: EMAIL_BODY, body_html: null, sent_at: "2026-12-12T20:00:00Z", received_at: null, created_at: "2026-12-12T20:00:00Z" }],
+      email_participants: [{ message_id: "m1", display_name: "Ann", participant_role: "from" }],
     };
-    const res = await handleReportGet(get(w.token), w.token, { ...rdeps(fakeDb(tables), viewer(), ["u1"]) });
+    const cookie = mode === "passcode" ? `${UNLOCK_COOKIE}=${makeUnlockCookieValue({ id: "l1", passcode_version: 1 }, NOW)}` : undefined;
+    const d = { ...rdeps(fakeDb(tables), viewer(), ["u1"]), canReadThread: async () => true };
+    const res = await handleReportGet(get(w.token, cookie), w.token, d);
     assert.equal(res.status, 200, mode);
-    void scrubbed;
+    const html = await res.text();
+    assert.match(html, /<h2 id="source-emails">/, mode);
+    if (mode === "public") assert.doesNotMatch(html, /555-0142|ann@client\.com|123 Main/, mode);
+    else assert.match(html, /555-0142[\s\S]*ann@client\.com[\s\S]*123 Main Street/, mode);
+    assert.doesNotMatch(html, /earlier owner reply/, mode);
   }
 });
 
@@ -467,13 +583,25 @@ test("owner settings: validated, defaults to members, passcode write-only and ve
   assert.deepEqual("value" in ok && ok.value.allowed_emails, ["a@x.com", "b@y.org"]);
   const fakeHash = (p: string) => `H(${p})`;
   const create = planAccessUpdate({}, null, fakeHash);
-  assert.deepEqual("patch" in create && create.patch, { access_mode: "members", passcode_version: 0 });
+  assert.deepEqual("patch" in create && create.patch, { access_mode: "members", allowed_emails: [], passcode_version: 0 });
   assert.ok("error" in planAccessUpdate({ access_mode: "passcode" }, null, fakeHash)); // needs a passcode
   assert.ok("error" in planAccessUpdate({ access_mode: "emails", allowed_emails: [] }, null, fakeHash));
   const set = planAccessUpdate({ access_mode: "passcode", passcode: "longenough1" }, { access_mode: "members", passcode_hash: null, passcode_version: 0 }, fakeHash);
   assert.ok("patch" in set && set.patch.passcode_hash === "H(longenough1)" && set.patch.passcode_version === 1);
   const change = planAccessUpdate({ passcode: "anotherlong1" }, { access_mode: "passcode", passcode_hash: "old", passcode_version: 4 }, fakeHash);
   assert.ok("patch" in change && change.patch.passcode_version === 5);
+  // allow-list is cleared in members/public mode, kept for emails and passcode
+  const m1 = planAccessUpdate({ access_mode: "members", allowed_emails: ["a@x.com"] }, null, fakeHash);
+  assert.deepEqual("patch" in m1 && m1.patch.allowed_emails, []);
+  const m2 = planAccessUpdate({ access_mode: "public" }, { access_mode: "emails", passcode_hash: null, passcode_version: 0 }, fakeHash);
+  assert.deepEqual("patch" in m2 && m2.patch.allowed_emails, []);
+  const m3 = planAccessUpdate({ access_mode: "emails", allowed_emails: ["a@x.com"] }, null, fakeHash);
+  assert.deepEqual("patch" in m3 && m3.patch.allowed_emails, ["a@x.com"]);
+  // a new passcode clears any lockout
+  assert.ok("patch" in change && change.patch.passcode_failures === 0 && change.patch.passcode_locked_until === null && change.patch.passcode_window_attempts === 0);
+  // mode change alone bumps the version (invalidates unlock cookies)
+  const modeOnly = planAccessUpdate({ access_mode: "emails", allowed_emails: ["a@x.com"] }, { access_mode: "members", passcode_hash: null, passcode_version: 7 }, fakeHash);
+  assert.ok("patch" in modeOnly && modeOnly.patch.passcode_version === 8);
   const leave = planAccessUpdate({ access_mode: "members" }, { access_mode: "passcode", passcode_hash: "old", passcode_version: 4 }, fakeHash);
   assert.ok("patch" in leave && leave.patch.passcode_hash === null && leave.patch.passcode_version === 5);
 });
@@ -505,5 +633,15 @@ test("migration: adds columns with a mode check, existing rows become members, R
   assert.match(sql, /allowed_emails text\[\] not null default '\{\}'/);
   assert.match(sql, /passcode_hash text/);
   assert.match(sql, /passcode_version integer not null default 0/);
-  assert.doesNotMatch(sql, /create policy|disable row level security|grant /i);
+  assert.doesNotMatch(sql, /create policy|disable row level security/i);
+  for (const fn of ["report_link_begin_attempt", "report_link_register_failure", "report_link_clear_attempts"]) {
+    assert.match(sql, new RegExp(`create or replace function public\\.${fn}\\(`));
+    assert.match(sql, new RegExp(`revoke all on function public\\.${fn}\\(uuid\\) from public, anon, authenticated`));
+    assert.match(sql, new RegExp(`grant execute on function public\\.${fn}\\(uuid\\) to service_role`));
+  }
+  assert.equal((sql.match(/security definer/g) ?? []).length, 3);
+  assert.equal((sql.match(/set search_path = pg_catalog, public/g) ?? []).length, 3);
+  assert.match(sql, /for update/);
+  assert.match(sql, /passcode_window_attempts >= 10/);
+  assert.match(sql, /least\(interval '15 minutes'/);
 });

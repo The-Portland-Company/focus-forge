@@ -50,7 +50,10 @@ export function planAccessUpdate(
 ): { error: string } | { patch: Record<string, unknown> } {
   const mode = input.access_mode ?? current?.access_mode ?? "members";
   const patch: Record<string, unknown> = { access_mode: mode };
-  if (input.allowed_emails !== undefined) patch.allowed_emails = input.allowed_emails;
+  // The allow-list only applies in `emails` and `passcode` modes (listed emails
+  // also pass a passcode link). In members/public mode it is cleared, not kept.
+  if (mode === "members" || mode === "public") patch.allowed_emails = [];
+  else if (input.allowed_emails !== undefined) patch.allowed_emails = input.allowed_emails;
   if (mode === "emails" && input.allowed_emails !== undefined && input.allowed_emails.length === 0) {
     return { error: "Add at least one email address" };
   }
@@ -58,8 +61,11 @@ export function planAccessUpdate(
   let version = current?.passcode_version ?? 0;
   if (input.passcode) {
     patch.passcode_hash = hash(input.passcode);
+    // A new passcode clears any lockout: the owner's way to unlock a link.
     patch.passcode_failures = 0;
     patch.passcode_locked_until = null;
+    patch.passcode_window_started = null;
+    patch.passcode_window_attempts = 0;
     version += 1;
   } else if (mode !== "passcode" && current?.passcode_hash) {
     // Leaving passcode mode drops the stored passcode.

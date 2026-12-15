@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from "crypto";
 import type { ReportLinkRow } from "./token";
 
 /**
@@ -59,11 +59,18 @@ export async function decideAccess(link: ReportLinkRow | null, deps: AccessDeps)
 
 // ---- secrets, cookies, form tokens ---------------------------------------
 
+/**
+ * Signing key: a dedicated REPORT_SIGNING_SECRET when set, else an HKDF-derived
+ * key from the service-role key with a fixed context label. With neither, it
+ * throws, so every signing/verifying path fails closed (503).
+ */
 function secret(): Buffer {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) throw new Error("report signing secret unavailable");
-  // Domain-separated from every other use of the key.
-  return createHmac("sha256", key).update("focus-forge:client-report:v1").digest();
+  const dedicated = process.env.REPORT_SIGNING_SECRET;
+  const ikm = dedicated && dedicated.length >= 16 ? dedicated : process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!ikm) throw new Error("report signing secret unavailable");
+  return Buffer.from(
+    hkdfSync("sha256", ikm, "focus-forge:client-report", dedicated && ikm === dedicated ? "report-signing:dedicated:v1" : "report-signing:derived:v1", 32),
+  );
 }
 
 function sign(...parts: Array<string | number>): string {
@@ -151,23 +158,10 @@ export function isSameOriginPost(headers: Headers): boolean {
 }
 
 // ---- passcode attempt policy ----------------------------------------------
-
-export const LOCK_EVERY = 5;
-const LOCK_BASE_MS = 15 * 60_000;
-const LOCK_MAX_MS = 6 * 60 * 60_000;
-
-/** After every 5th consecutive failure the link locks, doubling each time up to 6h. */
-export function lockMsForFailures(failures: number): number {
-  if (failures <= 0 || failures % LOCK_EVERY !== 0) return 0;
-  const tier = failures / LOCK_EVERY - 1;
-  return Math.min(LOCK_BASE_MS * 2 ** Math.min(tier, 10), LOCK_MAX_MS);
-}
-
-export function isLocked(link: Pick<ReportLinkRow, "passcode_locked_until">, now: Date = new Date()): boolean {
-  if (!link.passcode_locked_until) return false;
-  const t = new Date(link.passcode_locked_until).getTime();
-  return Number.isNaN(t) ? true : t > now.getTime();
-}
+// Enforced atomically in the database (see the report_link_* functions in
+// 20261216000000_report_link_access.sql): 10 attempts per 15 minutes per link,
+// then from the 5th consecutive failure a lock of 1,2,4,8 minutes capped at 15.
+// A lock is never extended by further attempts; setting a new passcode clears it.
 
 export const MIN_PASSCODE_LENGTH = 8;
 export const MAX_PASSCODE_LENGTH = 200;

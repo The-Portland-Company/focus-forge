@@ -8,9 +8,7 @@ import {
   UNLOCK_COOKIE,
   decideAccess,
   isFormTokenValid,
-  isLocked,
   isSameOriginPost,
-  lockMsForFailures,
   makeFormToken,
   makeUnlockCookieValue,
   nonceSetCookie,
@@ -148,35 +146,31 @@ export async function handleUnlockPost(request: Request, token: string, deps: Un
 
     const passcode = (form.get("passcode") ?? "").slice(0, MAX_PASSCODE_LENGTH + 1);
     const link: ReportLinkRow | null = await resolveReportLink(deps.admin, token, now);
-    const usable =
-      !!link && link.access_mode === "passcode" && !!link.passcode_hash && !isLocked(link, now) && passcode.length <= MAX_PASSCODE_LENGTH;
+    const candidate = !!link && link.access_mode === "passcode" && !!link.passcode_hash;
+    const NIL = "00000000-0000-0000-0000-000000000000";
+
+    // Reserve one attempt atomically in the database (row lock): per-link window,
+    // independent of any IP, so parallel guesses cannot out-run it. Unknown,
+    // revoked and non-passcode links make the same call against a nil id.
+    const { data: slot, error: slotErr } = await deps.admin.rpc("report_link_begin_attempt", {
+      p_link_id: candidate ? link!.id : NIL,
+    });
+    if (slotErr) throw new Error("attempt reservation failed");
+    const reserved = candidate && Array.isArray(slot) && slot[0]?.allowed === true;
 
     // Always spend one scrypt, against a dummy hash when there is nothing real to check.
+    const usable = reserved && passcode.length <= MAX_PASSCODE_LENGTH;
     const ok = verifyPasscode(passcode.slice(0, MAX_PASSCODE_LENGTH), usable ? link!.passcode_hash! : dummy()) && usable;
 
     if (!ok) {
-      if (usable) {
-        const failures = link!.passcode_failures + 1;
-        const lockMs = lockMsForFailures(failures);
-        // Optimistic guard: a concurrent attempt cannot double-reset the counter.
-        await deps.admin
-          .from("project_report_links")
-          .update({
-            passcode_failures: failures,
-            ...(lockMs ? { passcode_locked_until: new Date(now.getTime() + lockMs).toISOString() } : {}),
-          })
-          .eq("id", link!.id)
-          .eq("passcode_failures", link!.passcode_failures);
-      }
+      // Always the same write; only a reserved, real attempt touches a real row.
+      const { error } = await deps.admin.rpc("report_link_register_failure", { p_link_id: reserved ? link!.id : NIL });
+      if (error) throw new Error("failure registration failed");
       return passcodeForm(token, true, 401, now);
     }
 
-    if (link!.passcode_failures !== 0 || link!.passcode_locked_until) {
-      await deps.admin
-        .from("project_report_links")
-        .update({ passcode_failures: 0, passcode_locked_until: null })
-        .eq("id", link!.id);
-    }
+    const { error: clearErr } = await deps.admin.rpc("report_link_clear_attempts", { p_link_id: link!.id });
+    if (clearErr) throw new Error("attempt reset failed");
     const headers = new Headers({ ...SECURITY_HEADERS, Location: `/report/${token}` });
     headers.append("Set-Cookie", unlockSetCookie(token, makeUnlockCookieValue(link!, now)));
     return new Response(null, { status: 303, headers });
