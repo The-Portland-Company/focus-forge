@@ -201,6 +201,11 @@ mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2p
 .asb.ov{position:absolute;left:.5rem;pointer-events:none;z-index:1}
 .asb.ov-video{bottom:3.25rem}
 .asb.ov-image{bottom:.5rem}
+.steps{margin:.9rem 0 0}
+.steps .stt{margin:0 0 .4rem;font-size:.85rem;font-weight:700;color:var(--foreground)}
+.steps ol{margin:0;padding:0 0 0 1.5rem;list-style:decimal}
+.steps li{margin:.3rem 0;padding-left:.2rem;line-height:1.6;font-size:.92rem;color:var(--foreground);overflow-wrap:anywhere}
+.steps li::marker{color:var(--muted-foreground);font-weight:600}
 .plink{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:1rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
 .ecard{display:block;margin:.75rem 0 0;padding:.75rem .9rem;background:#fff;color:#202124;border:1px solid #dadce0;border-radius:.6rem;text-decoration:none;box-shadow:0 1px 2px rgba(0,0,0,.35)}
 a.ecard:hover{border-color:#8ab4f8}
@@ -461,6 +466,12 @@ function itemLabel(it: ProofItem, i: number): string {
   return it.x.caption ?? (it.kind === "image" ? `Image ${i + 1}` : `Run ${i + 1}`);
 }
 
+/** "Steps in this video": numbered, escaped plain text. Nothing at all when there are no steps. */
+function stepsHtml(steps: string[], what: "video" | "image"): string {
+  if (steps.length === 0) return "";
+  return `<div class="steps"><h3 class="stt">Steps in this ${what}</h3><ol>${steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol></div>`;
+}
+
 function proofPane(task: ReportTask, it: ProofItem, i: number): string {
   const a = anchorId(task.anchor);
   const label = itemLabel(it, i);
@@ -475,6 +486,7 @@ function proofPane(task: ReportTask, it: ProofItem, i: number): string {
       (v.source === "agent-swarm" ? swarmOverlay("video") : "") +
       `</div>` +
       (v.caption ? `<p class="cap">${escapeHtml(v.caption)}</p>` : "") +
+      stepsHtml(v.steps, "video") +
       link(v.watchUrl, "Open in Snap Shoot Share") + `</div>`
     );
   }
@@ -485,7 +497,7 @@ function proofPane(task: ReportTask, it: ProofItem, i: number): string {
       `<div class="pvp"><div class="mbox">` +
       `<img src="${escapeHtml(x.src)}" alt="${escapeHtml(`Proof image for ${a}: ${label}`)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` +
       (x.source === "agent-swarm" ? swarmOverlay("image") : "") +
-      `</div>${cap}${link(x.href, "Open image")}</div>`
+      `</div>${cap}${stepsHtml(x.steps, "image")}${link(x.href, "Open image")}</div>`
     );
   }
   const text = it.kind === "run" ? "Open run in Agent Swarm" : "Open image in Agent Swarm";

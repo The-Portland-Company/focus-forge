@@ -18,6 +18,8 @@ export const SSS_ORIGIN = `https://${SSS_HOST}`;
 export const MAX_PROOF_VIDEOS = 8;
 /** Videos, images and runs together. */
 export const MAX_PROOF_ITEMS = 8;
+export const MAX_STEPS = 30;
+export const MAX_STEP_CHARS = 160;
 const MAX_CAPTION = 120;
 // <key> as the worker mints it for a tenant: u/<clientId>/<id>.mp4 (or .webm).
 const KEY_RE = /^u\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{4,64}\.(?:mp4|webm)$/;
@@ -31,6 +33,8 @@ export interface ProofVideo {
   caption: string | null;
   /** Declared (or implied by host) data source; null = not from Agent Swarm. */
   source: ProofSource;
+  /** What appears on screen, in order (indented lines under the Proof video line). */
+  steps: string[];
 }
 
 /** Where a piece of evidence came from. Only Agent Swarm is badged. */
@@ -47,6 +51,8 @@ export interface ProofExtra {
   src: string | null;
   caption: string | null;
   source: ProofSource;
+  /** Steps listed under a Proof image line; always empty for runs. */
+  steps: string[];
 }
 
 /** Validates one URL string; returns the key or null. */
@@ -107,18 +113,18 @@ export function isAgentSwarmHost(host: string): boolean {
 }
 
 /** A "Proof image:" URL. Renders only from Snap Shoot Share; an Agent Swarm image is a link. Anything else is dropped. */
-export function proofImage(raw: unknown, caption: string | null, declared: ProofSource): ProofExtra | null {
+export function proofImage(raw: unknown, caption: string | null, declared: ProofSource, steps: string[] = []): ProofExtra | null {
   const u = parseHttpsUrl(raw);
   if (!u) return null;
   if (u.hostname === SSS_HOST) {
     const m = /^\/s\/(.+)$/.exec(u.pathname);
     if (!m || !IMG_KEY_RE.test(m[1])) return null;
     const url = `${SSS_ORIGIN}/s/${m[1]}`;
-    return { kind: "image", href: url, src: url, caption, source: declared };
+    return { kind: "image", href: url, src: url, caption, source: declared, steps };
   }
   if (isAgentSwarmHost(u.hostname)) {
     if (!AS_IMG_PATH_RE.test(u.pathname)) return null;
-    return { kind: "image", href: `https://${u.hostname}${u.pathname}`, src: null, caption, source: "agent-swarm" };
+    return { kind: "image", href: `https://${u.hostname}${u.pathname}`, src: null, caption, source: "agent-swarm", steps };
   }
   return null;
 }
@@ -127,21 +133,49 @@ export function proofImage(raw: unknown, caption: string | null, declared: Proof
 export function proofRun(raw: unknown, caption: string | null): ProofExtra | null {
   const u = parseHttpsUrl(raw);
   if (!u || !isAgentSwarmHost(u.hostname) || !AS_RUN_PATH_RE.test(u.pathname)) return null;
-  return { kind: "run", href: `https://${u.hostname}${u.pathname}`, src: null, caption, source: "agent-swarm" };
+  return { kind: "run", href: `https://${u.hostname}${u.pathname}`, src: null, caption, source: "agent-swarm", steps: [] };
+}
+
+const PROOF_LINE_RE = /^[\s>*\-•]*(?:\*\*)?proof (?:video|image|run)(?:\*\*)?\s*:/i;
+
+/**
+ * Steps for the proof line at lines[i]: the indented continuation lines (tab or
+ * 2+ spaces) directly under it, one step per line, until a blank line, a
+ * flush-left line or another proof line. Leading "N.", "N)" or "-" markers are
+ * dropped. Plain text only: control characters out, 160 chars each, 30 steps.
+ */
+export function stepsAfter(lines: string[], i: number): string[] {
+  const out: string[] = [];
+  for (let j = i + 1; j < lines.length && out.length < MAX_STEPS; j++) {
+    const raw = lines[j];
+    if (!/^(\t| {2,})\S/.test(raw) || PROOF_LINE_RE.test(raw)) break;
+    const step = raw
+      .replace(/\*\*/g, "")
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .trim()
+      .replace(/^(?:\d{1,3}\s*[.)]|[-•*])(?:\s+|$)/, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_STEP_CHARS);
+    if (step) out.push(step);
+  }
+  return out;
 }
 
 export function parseProofVideos(description: string | null | undefined): ProofVideo[] {
   if (!description || typeof description !== "string") return [];
   const out: ProofVideo[] = [];
   const seen = new Set<string>();
-  for (const raw of description.slice(0, 40000).replace(/\r\n?/g, "\n").split("\n")) {
+  const lines = description.slice(0, 40000).replace(/\r\n?/g, "\n").split("\n");
+  for (let li = 0; li < lines.length; li++) {
+    const raw = lines[li];
     const m = /^[\s>*\-•]*(?:\*\*)?proof video(?:\*\*)?\s*:\s*(\S+)(?:\s*\|\s*(.*))?$/i.exec(raw.replace(/\*\*/g, ""));
     if (!m) continue;
     const key = proofVideoKey(m[1]);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const { caption, source } = splitCaptionSource(m[2]);
-    out.push({ key, embedUrl: `${SSS_ORIGIN}/e/${key}`, watchUrl: `${SSS_ORIGIN}/watch/${key}`, caption, source });
+    out.push({ key, embedUrl: `${SSS_ORIGIN}/e/${key}`, watchUrl: `${SSS_ORIGIN}/watch/${key}`, caption, source, steps: stepsAfter(lines, li) });
     if (out.length >= MAX_PROOF_VIDEOS) break;
   }
   return out;
@@ -152,11 +186,13 @@ export function parseProofExtras(description: string | null | undefined): ProofE
   if (!description || typeof description !== "string") return [];
   const out: ProofExtra[] = [];
   const seen = new Set<string>();
-  for (const raw of description.slice(0, 40000).replace(/\r\n?/g, "\n").split("\n")) {
+  const lines = description.slice(0, 40000).replace(/\r\n?/g, "\n").split("\n");
+  for (let li = 0; li < lines.length; li++) {
+    const raw = lines[li];
     const m = /^[\s>*\-•]*(?:\*\*)?proof (image|run)(?:\*\*)?\s*:\s*(\S+)(?:\s*\|\s*(.*))?$/i.exec(raw.replace(/\*\*/g, ""));
     if (!m) continue;
     const { caption, source } = splitCaptionSource(m[3]);
-    const item = m[1].toLowerCase() === "image" ? proofImage(m[2], caption, source) : proofRun(m[2], caption);
+    const item = m[1].toLowerCase() === "image" ? proofImage(m[2], caption, source, stepsAfter(lines, li)) : proofRun(m[2], caption);
     if (!item || seen.has(item.href)) continue;
     seen.add(item.href);
     out.push(item);
