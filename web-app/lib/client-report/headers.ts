@@ -22,12 +22,3 @@ export const REPORT_HEADERS: Record<string, string> = {
     "frame-ancestors 'none'",
   ].join("; "),
 };
-
-/** The passcode form page: identical, except the form may post back to this origin. */
-export const PASSCODE_HEADERS: Record<string, string> = {
-  ...REPORT_HEADERS,
-  "Content-Security-Policy": REPORT_HEADERS["Content-Security-Policy"]
-    .replace("form-action 'none'", "form-action 'self'")
-    .replace(`frame-src ${SSS_ORIGIN}; `, "") // the passcode page has no frames
-    .replace(`img-src ${SSS_ORIGIN}`, "img-src 'none'"), // ...and no images
-};

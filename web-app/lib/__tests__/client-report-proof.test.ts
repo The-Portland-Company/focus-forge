@@ -5,7 +5,7 @@ import { proofVideoKey, parseProofVideos, SSS_HOST, SSS_ORIGIN, MAX_PROOF_VIDEOS
 import { parseTaskDescription } from "../client-report/parse";
 import { buildReport } from "../client-report/build";
 import { renderReportHtml, parseProofParam, REPORT_CSS } from "../client-report/render";
-import { REPORT_HEADERS, PASSCODE_HEADERS } from "../client-report/headers";
+import { REPORT_HEADERS } from "../client-report/headers";
 
 const CLIENT = "78300e69-fcb1-4e2d-afa1-226d6c327a84";
 const KEY = `u/${CLIENT}/o7b4bi0i.mp4`;
@@ -146,7 +146,7 @@ test("modals cross-link: email <-> what was done", () => {
   assert.match(html, /<a class="eo" href="\?ask=1">Open full email/);
 });
 
-test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosened; passcode page has no frames", () => {
+test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosened", () => {
   const csp = REPORT_HEADERS["Content-Security-Policy"];
   assert.match(csp, new RegExp(`frame-src ${SSS_ORIGIN.replace(/\./g, "\\.")}(;|$)`));
   assert.equal((csp.match(/frame-src/g) ?? []).length, 1);
@@ -156,10 +156,6 @@ test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosen
   assert.match(csp, /script-src 'none'/);
   assert.match(csp, /form-action 'none'/);
   assert.doesNotMatch(csp, /media-src|connect-src|\*|unsafe/);
-  const pass = PASSCODE_HEADERS["Content-Security-Policy"];
-  assert.doesNotMatch(pass, /frame-src/);
-  assert.match(pass, /img-src 'none'/);
-  assert.match(pass, /form-action 'self'/);
 });
 
 test("embed origin reaches the page only inside rendered (authorized) HTML, never in headers other than CSP", () => {

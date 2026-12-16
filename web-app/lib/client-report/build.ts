@@ -195,7 +195,7 @@ export function sanitizeEmailBody(
   opts: { scrub?: boolean } = {},
 ): string {
   // scrub=true (public links): also drop signatures, addresses, phone numbers and
-  // email addresses. scrub=false (sign-in / passcode gated links): the client's
+  // email addresses. scrub=false (sign-in gated links): the client's
   // whole message is kept, sign-off included. Either way quoted reply history,
   // forwards and attribution lines end the message, and headers/attachments are
   // never selected at all.
@@ -265,7 +265,7 @@ export function buildReport(input: {
   /** Inbound messages keyed by thread id, already restricted to referenced threads. */
   emailMessages?: EmailSourceMessage[];
   now?: Date;
-  /** Default true. Only false for sign-in / passcode gated links (full client message). */
+  /** Default true. Only false for sign-in gated links (full client message). */
   scrub?: boolean;
 }): ClientReport {
   const now = input.now ?? new Date();

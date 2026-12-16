@@ -8,13 +8,12 @@ import { resolveReportViewer } from "@/lib/client-report/viewer";
 
 /**
  * Client Report: GET /report/<token>. Access depends on the link's mode
- * (members / emails / passcode / public); see lib/client-report/access.ts.
+ * (members / emails / public); see lib/client-report/access.ts.
  *
  * A route handler (not a page) on purpose: it renders a complete standalone
  * HTML document, so it is never wrapped by the app's root layout (no auth
  * provider, nav, sidebar, data loaders or client JS) and it owns every
- * response header. It exports GET only; the single mutation under /report is
- * the passcode check at /report/<token>/unlock.
+ * response header. It exports GET only; there is no mutation under /report.
  */
 export const dynamic = "force-dynamic";
 

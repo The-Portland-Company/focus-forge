@@ -39,33 +39,27 @@ interface ReportLink {
   last_viewed_at: string | null;
   access_mode: ReportAccessMode;
   allowed_emails: string[];
-  has_passcode: boolean;
 }
 
-type ReportAccessMode = "members" | "emails" | "passcode" | "public";
+type ReportAccessMode = "members" | "emails" | "public";
 
 const REPORT_MODE_LABEL: Record<ReportAccessMode, string> = {
   members: "Signed-in members of this project",
   emails: "Specific email addresses (signed in)",
-  passcode: "Anyone with the link and a passcode",
   public: "Anyone with the link",
 };
 
 const REPORT_MODE_HINT: Record<ReportAccessMode, string> = {
   members: "Must be signed in to Focus Forge and belong to this project or its organization.",
   emails: "Must be signed in with a verified email on the list. Members can also open it.",
-  passcode: "Shows a passcode form. Members and listed emails can also open it. The passcode cannot be read back later.",
   public: "No sign-in. Email addresses, phone numbers and signatures are hidden from quoted emails.",
 };
 
 function ReportAccessFields(props: {
   mode: ReportAccessMode;
   emails: string;
-  passcode: string;
-  hasPasscode?: boolean;
   onMode: (m: ReportAccessMode) => void;
   onEmails: (v: string) => void;
-  onPasscode: (v: string) => void;
 }) {
   const { mode } = props;
   return (
@@ -83,24 +77,13 @@ function ReportAccessFields(props: {
         ))}
       </select>
       <p className="text-[11px] text-zinc-500">{REPORT_MODE_HINT[mode]}</p>
-      {(mode === "emails" || mode === "passcode") && (
+      {mode === "emails" && (
         <textarea
           value={props.emails}
           onChange={(e) => props.onEmails(e.target.value)}
           aria-label="Allowed email addresses, one per line"
           placeholder="client@example.com (one per line)"
           rows={3}
-          className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs text-white"
-        />
-      )}
-      {mode === "passcode" && (
-        <input
-          type="password"
-          autoComplete="new-password"
-          value={props.passcode}
-          onChange={(e) => props.onPasscode(e.target.value)}
-          aria-label="Passcode"
-          placeholder={props.hasPasscode ? "Passcode is set. Type a new one to replace it" : "Passcode (8 or more characters)"}
           className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs text-white"
         />
       )}
@@ -170,11 +153,9 @@ export function ProjectShareModal({
   const [reportExpiryDays, setReportExpiryDays] = useState("");
   const [newMode, setNewMode] = useState<ReportAccessMode>("members");
   const [newEmails, setNewEmails] = useState("");
-  const [newPasscode, setNewPasscode] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [editMode, setEditMode] = useState<ReportAccessMode>("members");
   const [editEmails, setEditEmails] = useState("");
-  const [editPasscode, setEditPasscode] = useState("");
 
   const saveReportAccess = async (link: ReportLink) => {
     setError(null);
@@ -186,14 +167,12 @@ export function ProjectShareModal({
         body: JSON.stringify({
           access_mode: editMode,
           allowed_emails: parseEmailLines(editEmails),
-          ...(editPasscode ? { passcode: editPasscode } : {}),
         }),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload?.error || "Failed to update report link");
       setReportLinks((prev) => prev.map((l) => (l.id === link.id ? payload.link : l)));
       setEditing(null);
-      setEditPasscode("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update report link");
     }
@@ -225,7 +204,6 @@ export function ProjectShareModal({
           expires_in_days: days > 0 ? days : undefined,
           access_mode: newMode,
           allowed_emails: parseEmailLines(newEmails),
-          ...(newPasscode ? { passcode: newPasscode } : {}),
         }),
       });
       const payload = await res.json();
@@ -233,7 +211,6 @@ export function ProjectShareModal({
       setNewReportUrl(`${window.location.origin}${payload.path}`);
       setReportCopied(false);
       setReportLinks((prev) => [payload.link, ...prev]);
-      setNewPasscode("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create report link");
     } finally {
@@ -458,10 +435,8 @@ export function ProjectShareModal({
             <ReportAccessFields
               mode={newMode}
               emails={newEmails}
-              passcode={newPasscode}
               onMode={setNewMode}
               onEmails={setNewEmails}
-              onPasscode={setNewPasscode}
             />
             <div className="flex flex-wrap items-center gap-2">
               <select
@@ -523,10 +498,9 @@ export function ProjectShareModal({
                     <div className="min-w-0 flex-1 space-y-2">
                       <div>
                         {REPORT_MODE_LABEL[link.access_mode]}
-                        {link.access_mode === "emails" || link.access_mode === "passcode"
+                        {link.access_mode === "emails"
                           ? ` · ${link.allowed_emails.length} email${link.allowed_emails.length === 1 ? "" : "s"}`
                           : ""}
-                        {link.access_mode === "passcode" && link.has_passcode ? " · passcode set" : ""}
                         <br />
                         Created {formatDate(link.created_at, dateFormat)}
                         {" · "}
@@ -543,11 +517,8 @@ export function ProjectShareModal({
                           <ReportAccessFields
                             mode={editMode}
                             emails={editEmails}
-                            passcode={editPasscode}
-                            hasPasscode={link.has_passcode}
                             onMode={setEditMode}
                             onEmails={setEditEmails}
-                            onPasscode={setEditPasscode}
                           />
                           <div className="flex gap-2">
                             <button
@@ -573,7 +544,6 @@ export function ProjectShareModal({
                             setEditing(link.id);
                             setEditMode(link.access_mode);
                             setEditEmails(link.allowed_emails.join("\n"));
-                            setEditPasscode("");
                           }}
                           className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-zinc-300 hover:text-white"
                         >

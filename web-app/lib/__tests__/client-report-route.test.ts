@@ -30,14 +30,12 @@ test("only route.ts exists under app/report and it has no write verbs in source"
     }
   };
   walk(dir);
-  assert.deepEqual(files.map((f) => path.relative(dir, f)).sort(), [path.join("[token]", "route.ts"), path.join("[token]", "unlock", "route.ts")].sort());
-  // GET report route: no write verbs. The unlock route is POST only (the single mutation).
+  assert.deepEqual(files.map((f) => path.relative(dir, f)).sort(), [path.join("[token]", "route.ts")]);
+  // GET report route: no write verbs. There is no mutation under /report.
   const get = fs.readFileSync(path.join(dir, "[token]", "route.ts"), "utf8");
   assert.doesNotMatch(get, /export\s+(async\s+)?(function|const)\s+(POST|PUT|PATCH|DELETE)\b/);
-  const unlock = fs.readFileSync(path.join(dir, "[token]", "unlock", "route.ts"), "utf8");
-  assert.match(unlock, /export\s+async\s+function\s+POST\b/);
-  assert.doesNotMatch(unlock, /export\s+(async\s+)?(function|const)\s+(GET|PUT|PATCH|DELETE)\b/);
-  for (const src of [get, unlock]) assert.doesNotMatch(src, /dangerouslySetInnerHTML|"use client"/);
+  assert.match(get, /export\s+async\s+function\s+GET\b/);
+  assert.doesNotMatch(get, /dangerouslySetInnerHTML|"use client"/);
 });
 
 test("render source never uses dangerouslySetInnerHTML", () => {

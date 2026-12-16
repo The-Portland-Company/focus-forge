@@ -4,7 +4,6 @@ import { requireProjectAdmin } from "@/lib/api/authz";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { normalizeAccessMode } from "@/lib/client-report/token";
 import { parseAccessSettings, planAccessUpdate } from "@/lib/client-report/settings";
-import { hashPasscode } from "@/lib/project-share";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -42,10 +41,8 @@ export async function DELETE(
   }
 }
 
-// PATCH: change who may open the link (mode, allowed emails, passcode). Owner/manager
-// only, verified here. The passcode is write-only: it is hashed (scrypt, salted) and
-// can never be read back. Any mode or passcode change bumps passcode_version, which
-// invalidates every unlock cookie issued earlier.
+// PATCH: change who may open the link (mode, allowed emails). Owner/manager
+// only, verified here.
 export async function PATCH(
   request: NextRequest,
   props: { params: Promise<{ id: string; linkId: string }> },
@@ -68,7 +65,7 @@ export async function PATCH(
     const admin = getAdminClient();
     const { data: current, error: cErr } = await admin
       .from("project_report_links")
-      .select("access_mode,passcode_hash,passcode_version")
+      .select("access_mode")
       .eq("id", linkId)
       .eq("project_id", projectId)
       .is("revoked_at", null)
@@ -76,15 +73,7 @@ export async function PATCH(
     if (cErr) throw cErr;
     if (!current) return NextResponse.json({ error: "Link not found" }, { status: 404 });
 
-    const plan = planAccessUpdate(
-      parsed.value,
-      {
-        access_mode: normalizeAccessMode(current.access_mode),
-        passcode_hash: current.passcode_hash ?? null,
-        passcode_version: Number(current.passcode_version ?? 0),
-      },
-      hashPasscode,
-    );
+    const plan = planAccessUpdate(parsed.value, { access_mode: normalizeAccessMode(current.access_mode) });
     if ("error" in plan) return NextResponse.json({ error: plan.error }, { status: 400 });
 
     const { data, error } = await admin
@@ -93,7 +82,7 @@ export async function PATCH(
       .eq("id", linkId)
       .eq("project_id", projectId)
       .is("revoked_at", null)
-      .select("id,created_at,expires_at,last_viewed_at,access_mode,allowed_emails,passcode_hash")
+      .select("id,created_at,expires_at,last_viewed_at,access_mode,allowed_emails")
       .maybeSingle();
     if (error) throw error;
     if (!data) return NextResponse.json({ error: "Link not found" }, { status: 404 });
@@ -105,7 +94,6 @@ export async function PATCH(
         last_viewed_at: data.last_viewed_at,
         access_mode: normalizeAccessMode(data.access_mode),
         allowed_emails: data.allowed_emails ?? [],
-        has_passcode: !!data.passcode_hash,
       },
     });
   } catch (error) {

@@ -23,15 +23,10 @@ export interface ReportLinkRow {
   created_by: string | null;
   access_mode: AccessMode;
   allowed_emails: string[];
-  /** Server-only. Never serialized to any response. */
-  passcode_hash: string | null;
-  passcode_version: number;
-  passcode_failures: number;
-  passcode_locked_until: string | null;
 }
 
-export type AccessMode = "members" | "emails" | "passcode" | "public";
-export const ACCESS_MODES: readonly AccessMode[] = ["members", "emails", "passcode", "public"];
+export type AccessMode = "members" | "emails" | "public";
+export const ACCESS_MODES: readonly AccessMode[] = ["members", "emails", "public"];
 export function normalizeAccessMode(value: unknown): AccessMode {
   // Anything unexpected fails closed to the most restrictive mode.
   return typeof value === "string" && (ACCESS_MODES as readonly string[]).includes(value)
@@ -69,7 +64,7 @@ export async function resolveReportLink(
   const { data, error } = await admin
     .from("project_report_links")
     .select(
-      "id,project_id,expires_at,revoked_at,created_by,access_mode,allowed_emails,passcode_hash,passcode_version,passcode_failures,passcode_locked_until",
+      "id,project_id,expires_at,revoked_at,created_by,access_mode,allowed_emails",
     )
     .eq("token_hash", hash)
     .maybeSingle();
@@ -84,10 +79,6 @@ export async function resolveReportLink(
     created_by: data.created_by ?? null,
     access_mode: normalizeAccessMode(data.access_mode),
     allowed_emails: Array.isArray(data.allowed_emails) ? data.allowed_emails.map((e: unknown) => String(e).toLowerCase()) : [],
-    passcode_hash: data.passcode_hash ?? null,
-    passcode_version: Number(data.passcode_version ?? 0),
-    passcode_failures: Number(data.passcode_failures ?? 0),
-    passcode_locked_until: data.passcode_locked_until ?? null,
   };
   return isReportLinkActive(row, now) ? row : null;
 }

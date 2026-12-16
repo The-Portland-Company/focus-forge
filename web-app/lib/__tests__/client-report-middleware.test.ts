@@ -40,3 +40,15 @@ test("unknown sub-paths under /report/ get the hardened 404, not a redirect or a
     assert.match(res.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
   }
 });
+
+test("no mutation under /report/: POST (including the retired unlock path) and other verbs get the hardened 404", async () => {
+  const token = "a".repeat(43);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    for (const p of [`/report/${token}`, `/report/${token}/unlock`]) {
+      const res = await middleware(new NextRequest(`https://forge.test${p}`, { method }));
+      assert.equal(res.status, 404, `${method} ${p}`);
+      assert.equal(res.headers.get("cache-control"), "private, no-store");
+      assert.match(res.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+    }
+  }
+});

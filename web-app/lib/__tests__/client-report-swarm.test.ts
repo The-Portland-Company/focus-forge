@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildReport } from "../client-report/build";
 import { renderReportHtml, parseOpenState, openQuery, statusPill, REPORT_CSS } from "../client-report/render";
-import { REPORT_HEADERS, PASSCODE_HEADERS } from "../client-report/headers";
+import { REPORT_HEADERS } from "../client-report/headers";
 import { parseProofVideos, parseProofExtras, splitCaptionSource, AGENT_SWARM_HOSTS, SSS_HOST, SSS_ORIGIN } from "../client-report/proof";
 
 const T = "11111111-1111-4111-8111-111111111111";
@@ -116,12 +116,11 @@ test("escaping: captions and attacker-looking sources never become markup", () =
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
 
-test("CSP: img-src is exactly the Snap Shoot Share origin (Agent Swarm is not listed); passcode page has none", () => {
+test("CSP: img-src is exactly the Snap Shoot Share origin (Agent Swarm is not listed)", () => {
   const csp = REPORT_HEADERS["Content-Security-Policy"];
   assert.equal((csp.match(/img-src [^;]*/g) ?? [])[0], `img-src ${SSS_ORIGIN}`);
   assert.doesNotMatch(csp, /agentswarmapp|theportlandcompany/);
   assert.match(csp, /frame-src https:\/\/snap-shoot-share/);
-  assert.match(PASSCODE_HEADERS["Content-Security-Policy"], /img-src 'none'/);
 });
 
 // ---- one status pill ------------------------------------------------------------------
