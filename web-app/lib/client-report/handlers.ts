@@ -78,6 +78,7 @@ export async function handleReportGet(request: Request, token: string, deps: Rep
       viewer: deps.viewer,
       isMember: deps.isMember,
       unlockCookie: cookieFrom(request.headers, UNLOCK_COOKIE),
+      wantsPasscodeForm: new URL(request.url).searchParams.get("passcode") === "1",
       now,
     });
     const open = parseOpenState(new URL(request.url).searchParams);

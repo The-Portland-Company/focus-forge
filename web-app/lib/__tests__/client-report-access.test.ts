@@ -72,8 +72,12 @@ test("public: anyone, no session lookup", async () => {
 
 test("passcode: no cookie -> form; valid cookie -> allow; members and listed emails also pass", async () => {
   const l = link({ access_mode: "passcode", allowed_emails: ["c@x.com"], passcode_version: 3 });
-  assert.equal(await decideAccess(l, deps(null)), "passcode");
+  assert.equal(await decideAccess(l, deps(null)), "login"); // lists emails: sign in first
+  assert.equal(await decideAccess(l, { ...deps(null), wantsPasscodeForm: true }), "passcode");
+  assert.equal(await decideAccess(link({ access_mode: "passcode" }), deps(null)), "passcode"); // no emails listed: form
   assert.equal(await decideAccess(l, deps(viewer({ verifiedEmail: "nobody@x.com" }))), "passcode");
+  assert.equal(await decideAccess(l, deps(viewer({ userId: null, verifiedEmail: "c@x.com" }))), "allow"); // no Forge profile needed
+  assert.equal(await decideAccess(l, deps(viewer({ userId: null, verifiedEmail: null }))), "passcode"); // unverified email
   assert.equal(await decideAccess(l, deps(null, [], makeUnlockCookieValue(l, NOW))), "allow");
   assert.equal(await decideAccess(l, deps(viewer({ verifiedEmail: "c@x.com" }))), "allow");
   assert.equal(await decideAccess(l, deps(viewer(), ["u1"])), "allow");
@@ -240,6 +244,27 @@ test("GET: members link renders for a member, no-store; public link renders with
   assert.equal(ok.headers.get("content-security-policy"), REPORT_HEADERS["Content-Security-Policy"]);
   const p = world("public");
   assert.equal((await handleReportGet(get(p.token), p.token, rdeps(p.admin))).status, 200);
+});
+
+test("GET: passcode link that lists emails sends signed-out visitors to sign-in, keeping the deep link; ?passcode=1 still shows the form", async () => {
+  const w = world("passcode", { allowed_emails: ["ricky@x.com"] });
+  const deep = new Request(`https://forge.example.com/report/${w.token}?done=1&proof=task-1.0`);
+  const res = await handleReportGet(deep, w.token, rdeps(w.admin));
+  assert.equal(res.status, 303);
+  const loc = res.headers.get("location")!;
+  assert.match(loc, /^\/auth\/login\?next=%2Freport%2F/);
+  const next = new URL(loc, "https://x.test").searchParams.get("next")!;
+  assert.equal(next.startsWith(`/report/${w.token}?`), true);
+  assert.match(next, /done=1/);
+  assert.match(next, /proof=task-1\.0/);
+  const form = await handleReportGet(new Request(`https://forge.example.com/report/${w.token}?passcode=1`), w.token, rdeps(w.admin));
+  assert.equal(form.status, 200);
+  assert.match(await form.text(), /<form method="post"/);
+  // a verified, listed email with no Forge profile reads the report; an unverified one does not
+  const ok = await handleReportGet(deep, w.token, rdeps(w.admin, { userId: null, verifiedEmail: "Ricky@x.com" }));
+  assert.equal(ok.status, 200);
+  const no = await handleReportGet(deep, w.token, rdeps(w.admin, { userId: null, verifiedEmail: null }));
+  assert.match(await no.text(), /<form method="post"/);
 });
 
 test("GET: passcode link shows the form with a nonce cookie and form-action 'self' only on that page", async () => {
