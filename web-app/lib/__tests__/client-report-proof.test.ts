@@ -142,8 +142,8 @@ test("modals cross-link: email <-> what was done", () => {
     emailMessages: [{ id: "m", threadId: T, subject: "S", body: "- budget numbers erased after refresh", at: "2026-12-12T20:00:00Z", sender: "A" }],
   });
   const html = renderReportHtml(r);
-  assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0">See what was done<\/a>/);
-  assert.match(html, /<a class="ecard" href="\?ask=1"/);
+  assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0(?:#dmk-task-1)?">See what was done<\/a>/);
+  assert.match(html, /<a class="eo" href="\?ask=1">Open full email/);
 });
 
 test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosened; passcode page has no frames", () => {

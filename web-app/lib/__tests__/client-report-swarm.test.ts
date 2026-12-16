@@ -140,35 +140,85 @@ test("Done pill is green everywhere: row and modals use the same pill class set"
 
 // ---- email card ---------------------------------------------------------------------
 
-test("email card: Gmail label only for a Gmail mailbox; link opens the full email modal; no address", () => {
+const card = (html: string) => /<div class="ecard">[\s\S]*?<a class="eo" href="[^"]*">Open full email[^<]*<\/a><\/div>/.exec(html)![0];
+
+test("email card: Gmail label only for a Gmail mailbox; shows the full transcript with the request marked; no address", () => {
   const gm = strip(renderReportHtml(report(`Proof video: ${VID}`, { provider: "gmail" })));
-  const card = /<a class="ecard"[\s\S]*?<\/a>/.exec(gm)![0];
-  assert.match(card, /href="\?ask=1"/);
-  assert.match(card, /Email &middot; Gmail/);
-  assert.match(card, /<svg class="gm"/);
-  assert.match(card, /<span class="av" aria-hidden="true">D<\/span>/);
-  assert.match(card, /<strong>Dana Reed<\/strong>/);
-  assert.match(card, /Notes for the app/);
-  assert.match(card, /<mark>Display opening hours on the front page<\/mark>/);
-  assert.match(card, /Open full email/);
-  assert.doesNotMatch(card, /@|<img|http/);
+  const c = card(gm);
+  assert.match(c, /Email &middot; Gmail/);
+  assert.match(c, /<svg class="gm"/);
+  assert.match(c, /<span class="av" aria-hidden="true">D<\/span>/);
+  assert.match(c, /<strong>Dana Reed<\/strong>/);
+  assert.match(c, /<p class="esub">Notes for the app<\/p>/);
+  // the whole message, scrollable, with this request highlighted under a done-modal id
+  assert.match(c, /<div class="etx" tabindex="0" role="region" aria-label="Full email: Notes for the app">/);
+  assert.match(c, /- Other thing/);
+  assert.match(c, /Hi\n/);
+  assert.match(c, /<mark id="dmk-task-1">Display opening hours on the front page<\/mark>/);
+  assert.match(c, /<a class="eo" href="#dmk-task-1">Jump to your request<\/a>/);
+  assert.match(c, /<a class="eo" href="\?ask=1">Open full email &rsaquo;<\/a>/);
+  assert.doesNotMatch(c, /@|<img|http/);
+  // ids stay unique across the page: the ask modal keeps mk-, the done transcript uses dmk-
+  assert.equal((gm.match(/id="mk-task-1"/g) ?? []).length, 1);
+  assert.equal((gm.match(/id="dmk-task-1"/g) ?? []).length, 1);
   for (const provider of [null, "imap_smtp", "microsoft"]) {
-    const other = /<a class="ecard"[\s\S]*?<\/a>/.exec(strip(renderReportHtml(report(`Proof video: ${VID}`, { provider }))))![0];
+    const other = card(strip(renderReportHtml(report(`Proof video: ${VID}`, { provider }))));
     assert.doesNotMatch(other, /Gmail|class="gm"/, String(provider));
     assert.match(other, /<p class="eh">Email<\/p>/);
   }
 });
 
+test("transcript is the same rendering as the full-email modal, scrolls in a bounded region, and opens at the mark", () => {
+  const html = strip(renderReportHtml(report(`Proof video: ${VID}`)));
+  assert.match(REPORT_CSS, /\.ecard \.etx\{max-height:22rem;overflow:auto/);
+  assert.match(REPORT_CSS, /\.ecard mark\{[^}]*scroll-margin-top/);
+  // every opener of the done modal carries the transcript mark fragment
+  assert.match(html, /href="\?done=1&amp;proof=task-1\.0#dmk-task-1"[^>]*>What was done/);
+  assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0#dmk-task-1">See what was done<\/a>/);
+  // the same body text appears in the ask modal and in the card
+  const ask = /<div class="mbody">([\s\S]*?)<\/div><\/div><\/div>/.exec(html)![1];
+  const inCard = /<div class="etx"[^>]*>([\s\S]*?)<\/div><a class="eo"/.exec(html)![1];
+  assert.equal(ask.replace(/id="mk-/g, 'id="X-') + "</div>", inCard.replace(/id="dmk-/g, 'id="X-'));
+});
+
+test("page weight: past the budget only the server-selected done modal carries the transcript", () => {
+  const T2 = "22222222-2222-4222-8222-222222222222";
+  const big = Array.from({ length: 380 }, () => "  - filler line of text that makes the message long").join("\n");
+  const tasks = Array.from({ length: 30 }, (_, i) => ({
+    name: `#${i + 1} Task ${i + 1}`, completed: true, goal_id: "g", parent_id: null, created_at: "2026-12-12T00:00:00Z", completed_at: "2026-12-13T00:00:00Z",
+    description: `REQUEST #${i + 1} (D, 2026-12-12)\nClient wording: "Display opening hours on the front page"\nSTATUS: Done. 100%.\nProof video: ${VID}`,
+  }));
+  const r = buildReport({ projectName: "L", scrub: false, now: new Date("2026-12-20T12:00:00Z"),
+    goals: [{ id: "g", name: "B", description: `Forge thread: ${T2}\nSource text: Notes.docx\n${big}\n  - Display opening hours on the front page` }], tasks,
+    emailMessages: [{ id: "m", threadId: T2, subject: "S", body: "Hello", at: "2026-12-12T20:00:00Z", sender: "Dana", provider: "gmail" }] });
+  const none = strip(renderReportHtml(r));
+  const full = (h: string) => (h.match(/<div class="etx"/g) ?? []).length;
+  assert.ok(full(none) >= 1 && full(none) < 30, `no query: ${full(none)} transcripts`);
+  assert.ok(none.length < 3_500_000);
+  // a selected modal always has its transcript, even past the budget, and the opener fragment still resolves
+  const sel = strip(renderReportHtml(r, { done: "30", proof: { anchor: "task-30", index: 0 } }));
+  assert.match(/<div class="modal is-open" id="done-task-30"[\s\S]*?<div class="right">/.exec(sel)![0], /<div class="etx"/);
+  assert.match(sel, /id="dmk-task-30"/);
+});
+
 test("email card: no match falls back to the client wording without a mark; no email shows a Request card", () => {
   const nomatch = strip(renderReportHtml(report(`Proof video: ${VID}`, { wording: "Something unrelated about parking permits and gift cards" })));
-  const c1 = /<a class="ecard"[\s\S]*?<\/a>/.exec(nomatch)![0];
+  const c1 = card(nomatch);
   assert.match(c1, /<div class="ex">Something unrelated about parking permits and gift cards<\/div>/);
-  assert.doesNotMatch(c1, /<mark>/);
+  assert.doesNotMatch(c1, /<mark|Jump to your request/);
+  assert.doesNotMatch(nomatch, /#dmk-task-1/);
   const none = strip(renderReportHtml(report(`Proof video: ${VID}`, { email: false })));
-  const c2 = /<div class="ecard">[\s\S]*?<\/div><\/div>|<div class="ecard">[\s\S]*?<\/p>[\s\S]*?<\/div>/.exec(none)![0];
+  const c2 = /<div class="ecard"><p class="eh">Request[\s\S]*?<\/div><\/div>/.exec(none)![0];
   assert.match(c2, /<p class="eh">Request &middot; 12 Dec/);
   assert.match(c2, /Display opening hours on the front page/);
   assert.doesNotMatch(c2, /Gmail|class="gm"|<a /);
+});
+
+test("Agent Swarm image links must look like an image file, a run page or an artifact path", () => {
+  const ok = ["https://app.agentswarmapp.com/shots/run1/step2.png", "https://app.agentswarmapp.com/runs/run_1", "https://app.agentswarmapp.com/api/artifacts/art_9", "https://app.agentswarmapp.com/api/screenshots/s_9"];
+  for (const u of ok) assert.equal(parseProofExtras(`Proof image: ${u}`).length, 1, u);
+  const bad = ["https://app.agentswarmapp.com/api/admin/users", "https://app.agentswarmapp.com/settings", "https://app.agentswarmapp.com/x.html", "https://app.agentswarmapp.com/api/artifacts/a/b", "https://app.agentswarmapp.com/"];
+  for (const u of bad) assert.deepEqual(parseProofExtras(`Proof image: ${u}`), [], u);
 });
 
 test("email card: escapes sender, subject and text", () => {
@@ -178,6 +228,7 @@ test("email card: escapes sender, subject and text", () => {
   const html = strip(renderReportHtml(r));
   assert.doesNotMatch(html, /<b>Eve|<script>x/);
   assert.match(html, /<span class="av" aria-hidden="true">B<\/span>/); // first letter/number of the text, never markup
+  assert.doesNotMatch(html, /href="[^"]*"[^>]*><script/);
 });
 
 // ---- server-addressable modal state ---------------------------------------------------
@@ -213,6 +264,6 @@ test("server-rendered open modal: is-open class, close link back to the bare URL
   assert.doesNotMatch(strip(renderReportHtml(r, { ask: "99", done: null })), /is-open/);
   // all in-page opener links use the shareable form
   assert.match(closed, /href="\?ask=1#mk-task-1"[^>]*>What you asked/);
-  assert.match(closed, /href="\?done=1&amp;proof=task-1\.0"[^>]*>What was done/);
+  assert.match(closed, /href="\?done=1&amp;proof=task-1\.0#dmk-task-1"[^>]*>What was done/);
   assert.doesNotMatch(closed, /href="#(?:ask|done)-/);
 });
