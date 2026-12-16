@@ -22,15 +22,18 @@ export interface ReportViewer {
   verifiedEmail: string | null;
 }
 
-export type AccessDecision = "allow" | "login" | "notfound" | "passcode";
+/**
+ * "choice": passcode link that also lists emails, visitor signed out: one page with
+ * sign-in first and the passcode form below. "passcode-noaccess": the same link,
+ * visitor signed in but not entitled: passcode form plus a neutral no-access line.
+ */
+export type AccessDecision = "allow" | "login" | "notfound" | "passcode" | "choice" | "passcode-noaccess";
 
 export interface AccessDeps {
   viewer: () => Promise<ReportViewer | null>;
   isMember: (userId: string, projectId: string) => Promise<boolean>;
   /** Raw value of the unlock cookie, if any. */
   unlockCookie?: string | null;
-  /** `?passcode=1`: a signed-out visitor asked for the passcode form instead of sign-in. */
-  wantsPasscodeForm?: boolean;
   now?: Date;
 }
 
@@ -56,10 +59,8 @@ export async function decideAccess(link: ReportLinkRow | null, deps: AccessDeps)
     if (viewer.userId && (await deps.isMember(viewer.userId, link.project_id))) return "allow";
   }
   if (link.access_mode === "passcode") {
-    // A passcode link that also lists emails sends signed-out visitors to the
-    // TPC Auth sign-in first; the passcode form stays one explicit step away.
-    if (!viewer && link.allowed_emails.length > 0 && !deps.wantsPasscodeForm) return "login";
-    return "passcode";
+    if (link.allowed_emails.length === 0) return "passcode";
+    return viewer ? "passcode-noaccess" : "choice";
   }
   return viewer ? "notfound" : "login";
 }
