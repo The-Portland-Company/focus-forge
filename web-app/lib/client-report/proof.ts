@@ -96,7 +96,10 @@ function parseHttpsUrl(raw: unknown): URL | null {
 
 const IMG_KEY_RE = /^u\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{4,64}\.(?:png|jpe?g|webp|gif)$/;
 const AS_RUN_PATH_RE = /^\/(?:runs|s)\/[A-Za-z0-9_-]{1,100}$/;
-const AS_IMG_PATH_RE = /^\/[A-Za-z0-9_\-./]{1,160}$/;
+// An Agent Swarm "image" link must look like an image file, a run/share page, or an artifact/screenshot path.
+const AS_IMG_FILE_RE = /^(?:\/[A-Za-z0-9_-]{1,64}){1,6}\.(?:png|jpe?g|webp|gif)$/;
+const AS_ARTIFACT_PATH_RE = /^\/api\/(?:artifacts?|screenshots?)\/[A-Za-z0-9_-]{1,100}$/;
+const AS_IMG_PATH_RE = { test: (p: string) => AS_IMG_FILE_RE.test(p) || AS_ARTIFACT_PATH_RE.test(p) || AS_RUN_PATH_RE.test(p) };
 
 /** True for an exact Agent Swarm production host (no suffix, port, userinfo or trailing dot). */
 export function isAgentSwarmHost(host: string): boolean {

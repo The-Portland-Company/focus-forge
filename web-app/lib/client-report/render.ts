@@ -214,8 +214,12 @@ a.ecard:focus-visible{outline:2px solid #8ab4f8;outline-offset:2px}
 .ecard .when{font-size:.75rem;color:#5f6368}
 .ecard .esub{margin:0 0 .4rem;font-size:.9rem;font-weight:700;color:#202124;overflow-wrap:anywhere}
 .ecard .ex{margin:0 0 .35rem;font-size:.85rem;line-height:1.45;color:#3c4043;overflow-wrap:anywhere;white-space:pre-line}
-.ecard mark{background:#fde68a;color:#202124;border-radius:2px;padding:0 .1rem}
-.ecard .eo{display:inline-block;margin:.25rem 0 0;font-size:.78rem;font-weight:600;color:#1a56c4}
+.ecard mark{background:#fde68a;color:#202124;box-shadow:none;border-radius:2px;padding:0 .1rem;scroll-margin-top:.75rem}
+.ecard .etx{max-height:22rem;overflow:auto;overscroll-behavior:contain;margin:.35rem 0 .35rem;padding:.5rem .6rem;border:1px solid #e8eaed;border-radius:.4rem;background:#fafafa;font-size:.85rem;line-height:1.5;color:#3c4043;overflow-wrap:anywhere}
+.ecard .etx .att{margin:1rem 0 .4rem;border-top:1px solid #dadce0;color:#202124;font-size:.82rem}
+.ecard .etx .listed{color:#5f6368}
+.ecard .eo{margin:.2rem .9rem .2rem 0}
+.ecard .eo{display:inline-block;margin:.25rem 0 0;text-decoration:underline;font-size:.78rem;font-weight:600;color:#1a56c4}
 .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .75rem}
 .chips a{padding:.25rem .7rem;border:1px solid var(--border);border-radius:99px;background:var(--muted);color:var(--muted-foreground);font-size:.8rem;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
 .chips a.on{background:var(--ask);border-color:var(--ask-edge);color:var(--foreground)}
@@ -335,12 +339,13 @@ function highlightsFor(task: ReportTask, email: ReportEmail): HighlightRange[] {
   return findHighlights(email.sections, task.clientWording);
 }
 
-function markIdFor(task: ReportTask): (n: number) => string {
-  const base = `mk-${anchorId(task.anchor)}`;
+/** Mark ids: "mk-" inside the email modal, "dmk-" inside the done-modal transcript (distinct, so ids stay unique). */
+function markIdFor(task: ReportTask, prefix: "mk" | "dmk" = "mk"): (n: number) => string {
+  const base = `${prefix}-${anchorId(task.anchor)}`;
   return (n) => (n === 0 ? base : `${base}-${n + 1}`);
 }
 
-function renderModal(task: ReportTask, email: ReportEmail, doneLink: boolean, open: boolean): string {
+function renderModal(task: ReportTask, email: ReportEmail, doneFrag: string | null, open: boolean): string {
   const id = modalId(task);
   const back = closeHref(task);
   const date = formatReportDate(email.date);
@@ -352,7 +357,7 @@ function renderModal(task: ReportTask, email: ReportEmail, doneLink: boolean, op
     `<div class="sheet"><div class="head"><div><h2 id="${id}-t">${escapeHtml(email.subject)}</h2>` +
     `<p class="meta">${escapeHtml(email.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
     (ranges.length > 0 ? `<a class="jump" href="#${markId(0)}">Jump to your request</a>` : "") +
-    (doneLink ? ` <a class="jump" href="${escapeHtml(doneHref(task, 0))}">See what was done</a>` : "") +
+    (doneFrag !== null ? ` <a class="jump" href="${escapeHtml(doneHref(task, 0, doneFrag))}">See what was done</a>` : "") +
     ` ${linkToThis(askHref(task))}` +
     `</div><a class="close" href="${back}">Close</a></div>` +
     `<div class="mbody">${emailContentHtml(email, ranges, markId)}</div></div></div>`
@@ -365,6 +370,8 @@ function hasMark(task: ReportTask, email: ReportEmail | undefined): boolean {
 
 /** Total bytes of duplicated email text allowed in modals before falling back to links. */
 const MAX_MODAL_BYTES = 1_500_000;
+/** Total bytes of full-email transcripts allowed across all "What was done" modals. */
+const MAX_DONE_TRANSCRIPT_BYTES = 400_000;
 
 function doneModalId(task: ReportTask): string {
   return `done-${anchorId(task.anchor)}`;
@@ -433,11 +440,11 @@ function askHref(task: ReportTask, frag = ""): string {
 }
 
 /** Shareable URL that opens the "What was done" modal, optionally with proof item i selected. */
-function doneHref(task: ReportTask, i?: number): string {
+function doneHref(task: ReportTask, i?: number, frag = ""): string {
   const n = taskNum(task);
   const a = anchorId(task.anchor);
   if (!n) return i === undefined ? `#${doneModalId(task)}` : `?proof=${a}.${i}#${doneModalId(task)}`;
-  return `?done=${n}${i === undefined ? "" : `&proof=${a}.${i}`}`;
+  return `?done=${n}${i === undefined ? "" : `&proof=${a}.${i}`}${frag}`;
 }
 
 /** Close returns to the bare report URL at the request. */
@@ -507,12 +514,13 @@ const GMAIL_MARK =
  * "Gmail" is shown only when the thread's mailbox provider is Gmail. No
  * address, no remote image.
  */
-function emailCard(task: ReportTask, email: ReportEmail | undefined, href: string | null): string {
+function emailCard(task: ReportTask, email: ReportEmail | undefined, href: string | null, full = true): string {
   const wording = task.clientWording ? clip(task.clientWording, 400) : "";
+  const ranges = email ? highlightsFor(task, email) : [];
   let excerpt = "";
-  if (email) {
-    const ranges = highlightsFor(task, email).slice(0, 4);
+  if (email && !full) {
     excerpt = ranges
+      .slice(0, 4)
       .map((r) => {
         const raw = email.sections[r.section]?.text.slice(r.start, r.end) ?? "";
         return clip(raw.replace(/^[\s\u2022\-*]+/, ""), 280);
@@ -522,22 +530,25 @@ function emailCard(task: ReportTask, email: ReportEmail | undefined, href: strin
       .join("");
   }
   if (!excerpt) excerpt = `<div class="ex">${wording ? escapeHtml(wording) : "&mdash;"}</div>`;
-  const open = href ? `<span class="eo">Open full email &rsaquo;</span>` : "";
   if (!email) {
     const day = formatShortDay(task.requestedOn);
-    return (
-      `<div class="ecard"><p class="eh">Request${day ? ` &middot; ${escapeHtml(day)}` : ""}</p>${excerpt}</div>`
-    );
+    return `<div class="ecard"><p class="eh">Request${day ? ` &middot; ${escapeHtml(day)}` : ""}</p>${excerpt}</div>`;
   }
+  const open = href ? `<a class="eo" href="${escapeHtml(href)}">Open full email &rsaquo;</a>` : "";
+  const dmk = markIdFor(task, "dmk");
+  const jump = full && ranges.length > 0 ? `<a class="eo" href="#${dmk(0)}">Jump to your request</a>` : "";
+  // The same rendering function as the full-email modal: one code path for escaping and scrubbing.
+  const body = full
+    ? `<div class="etx" tabindex="0" role="region" aria-label="${escapeHtml(`Full email: ${email.subject}`)}">${emailContentHtml(email, ranges, dmk)}</div>`
+    : excerpt;
   const date = formatReportDate(email.date);
-  const inner =
+  return (
+    `<div class="ecard">` +
     `<p class="eh">${email.gmail ? GMAIL_MARK + "Email &middot; Gmail" : "Email"}</p>` +
     `<div class="er"><span class="av" aria-hidden="true">${escapeHtml(initialOf(email.sender))}</span>` +
     `<span class="who"><strong>${escapeHtml(email.sender)}</strong>${date ? `<span class="when">${escapeHtml(date)}</span>` : ""}</span></div>` +
-    `<p class="esub">${escapeHtml(email.subject)}</p>${excerpt}${open}`;
-  return href
-    ? `<a class="ecard" href="${href}" aria-label="${escapeHtml(`Open the full email: ${email.subject}`)}">${inner}</a>`
-    : `<div class="ecard">${inner}</div>`;
+    `<p class="esub">${escapeHtml(email.subject)}</p>${jump}${ranges.length === 0 && full ? excerpt : ""}${body}${open}</div>`
+  );
 }
 
 /**
@@ -587,6 +598,8 @@ interface ItemOpts {
   needCol: boolean;
   /** A "what was done" modal with proof videos exists. */
   doneModal: boolean;
+  /** Fragment of this request's mark inside the done-modal transcript ("" when none). */
+  doneFrag: string;
 }
 
 function item(task: ReportTask, o: ItemOpts): string {
@@ -607,7 +620,7 @@ function item(task: ReportTask, o: ItemOpts): string {
     : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
   // With proof videos "What was done" opens the two-pane modal; without, it is a plain self link.
   const doneLabel = o.doneModal
-    ? `<a href="${escapeHtml(doneHref(task, 0))}" aria-haspopup="dialog">What was done</a> (see proof)`
+    ? `<a href="${escapeHtml(doneHref(task, 0, o.doneFrag))}" aria-haspopup="dialog">What was done</a> (see proof)`
     : `<a href="#${a}">What was done</a>`;
   const didCell = task.proof
     ? `<div class="cell"><span class="lab">${doneLabel}</span><div class="did">${text(task.proof)}</div></div>`
@@ -654,13 +667,22 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
   // The sixth ("Needs your answer") column exists only when some request has a blocker.
   const needCol = report.needsAnswer.length > 0;
   const withModal = new Set<string>();
+  // Requests whose "What was done" transcript has a highlighted passage: links append its mark fragment.
+  const doneMarked = new Set<string>();
+  for (const g of report.groups) {
+    for (const t of g.tasks) {
+      const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
+      if (e && proofItems(t).length > 0 && hasMark(t, e)) doneMarked.add(t.anchor);
+    }
+  }
+  const doneFrag = (t: ReportTask) => (doneMarked.has(t.anchor) ? `#${markIdFor(t, "dmk")(0)}` : "");
   const markedTasks = new Set<string>();
   let modalBytes = 0;
   for (const g of report.groups) {
     for (const t of g.tasks) {
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
       if (!e) continue;
-      const html = renderModal(t, e, proofItems(t).length > 0, opts.ask != null && taskNum(t) === opts.ask && opts.done == null);
+      const html = renderModal(t, e, proofItems(t).length > 0 ? doneFrag(t) : null, opts.ask != null && taskNum(t) === opts.ask && opts.done == null);
       if (modalBytes + html.length > MAX_MODAL_BYTES) continue;
       modalBytes += html.length;
       modals.push(html);
@@ -670,12 +692,19 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
   }
   // "What was done" modals: one per request that has proof videos (small: the iframe src is a short URL).
   const doneModals: string[] = [];
+  let transcriptBytes = 0;
   for (const g of report.groups) {
     for (const t of g.tasks) {
       if (proofItems(t).length === 0) continue;
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
       const href = e ? (withModal.has(t.anchor) ? askHref(t) : `#${anchorId(e.anchor)}`) : null;
-      doneModals.push(renderDoneModal(t, emailCard(t, e, href), opts.proof ?? null, opts.done != null && taskNum(t) === opts.done));
+      const selected = opts.done != null && taskNum(t) === opts.done;
+      // Full transcript in every done modal while the page stays small; past the budget only the
+      // server-selected modal (?done=n) carries it and the rest show the highlighted excerpt.
+      let card = emailCard(t, e, href, true);
+      if (!selected && transcriptBytes + card.length > MAX_DONE_TRANSCRIPT_BYTES) card = emailCard(t, e, href, false);
+      else transcriptBytes += card.length;
+      doneModals.push(renderDoneModal(t, card, opts.proof ?? null, selected));
     }
   }
   const usesSwarm = report.groups.some((g) => g.tasks.some((t) => proofItems(t).some((it) => itemSource(it) === "agent-swarm")));
@@ -683,7 +712,7 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0 }))
+          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0, doneFrag: doneFrag(t) }))
           .join("")}</ul></section>`,
     )
     .join("");
