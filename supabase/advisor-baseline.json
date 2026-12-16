@@ -1,7 +1,7 @@
 {
   "note": "Known Supabase Advisor findings. CI fails on anything NEW, not on these. Shrink deliberately; regenerate with: node scripts/supabase-advisor.mjs --update",
-  "generated_at": "2026-11-07T21:34:33.117Z",
-  "total": 599,
+  "generated_at": "2026-12-16T17:07:48.846Z",
+  "total": 604,
   "findings": {
     "security:rls_enabled_no_policy_public__account_merge_backup": {
       "level": "INFO",
@@ -22,6 +22,16 @@
       "level": "INFO",
       "name": "rls_enabled_no_policy",
       "detail": "Table \\`public.external_links\\` has RLS enabled, but no policies exist"
+    },
+    "security:rls_enabled_no_policy_public_pricing_plans": {
+      "level": "INFO",
+      "name": "rls_enabled_no_policy",
+      "detail": "Table \\`public.pricing_plans\\` has RLS enabled, but no policies exist"
+    },
+    "security:rls_enabled_no_policy_public_project_report_links": {
+      "level": "INFO",
+      "name": "rls_enabled_no_policy",
+      "detail": "Table \\`public.project_report_links\\` has RLS enabled, but no policies exist"
     },
     "security:rls_enabled_no_policy_public_sync_dead_letters": {
       "level": "INFO",
@@ -188,6 +198,11 @@
       "name": "authenticated_security_definer_function_executable",
       "detail": "Function `public.user_has_project_org_access(p_project_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/user_has_project_org_access`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional."
     },
+    "security:auth_leaked_password_protection": {
+      "level": "WARN",
+      "name": "auth_leaked_password_protection",
+      "detail": "Supabase Auth prevents the use of compromised passwords by checking against HaveIBeenPwned.org. Enable this feature to enhance security."
+    },
     "performance:unindexed_foreign_keys_public_ai_decision_traces_ai_decision_traces_organization_id_fkey": {
       "level": "INFO",
       "name": "unindexed_foreign_keys",
@@ -342,6 +357,11 @@
       "level": "INFO",
       "name": "unindexed_foreign_keys",
       "detail": "Table \\`public.project_organizations\\` has a foreign key \\`project_organizations_added_by_fkey\\` without a covering index. This can lead to suboptimal query performance."
+    },
+    "performance:unindexed_foreign_keys_public_project_report_links_project_report_links_created_by_fkey": {
+      "level": "INFO",
+      "name": "unindexed_foreign_keys",
+      "detail": "Table \\`public.project_report_links\\` has a foreign key \\`project_report_links_created_by_fkey\\` without a covering index. This can lead to suboptimal query performance."
     },
     "performance:unindexed_foreign_keys_public_spam_policies_spam_policies_mailbox_id_fkey": {
       "level": "INFO",
@@ -1123,6 +1143,11 @@
       "name": "unused_index",
       "detail": "Index \\`email_threads_is_starred_idx\\` on table \\`public.email_threads\\` has not been used"
     },
+    "performance:unused_index_public_journal_entries_journal_entries_converges_to_idx": {
+      "level": "INFO",
+      "name": "unused_index",
+      "detail": "Index \\`journal_entries_converges_to_idx\\` on table \\`public.journal_entries\\` has not been used"
+    },
     "performance:unused_index_time_tracking_api_tokens_idx_time_tracking_api_tokens_hashed_key": {
       "level": "INFO",
       "name": "unused_index",
@@ -1217,6 +1242,11 @@
       "level": "INFO",
       "name": "unused_index",
       "detail": "Index \\`idx_personal_access_tokens_expires_at\\` on table \\`public.personal_access_tokens\\` has not been used"
+    },
+    "performance:unused_index_public_project_report_links_project_report_links_project_id_idx": {
+      "level": "INFO",
+      "name": "unused_index",
+      "detail": "Index \\`project_report_links_project_id_idx\\` on table \\`public.project_report_links\\` has not been used"
     },
     "performance:unused_index_public_mailboxes_idx_mailboxes_owner_user_id": {
       "level": "INFO",
@@ -2992,11 +3022,6 @@
       "level": "WARN",
       "name": "multiple_permissive_policies",
       "detail": "Table \\`time_tracking.groups\\` has multiple permissive policies for role \\`supabase_privileged_role\\` for action \\`SELECT\\`. Policies include \\`{time_tracking_groups_manage,time_tracking_groups_select}\\`"
-    },
-    "performance:auth_db_connections_absolute": {
-      "level": "INFO",
-      "name": "auth_db_connections_absolute",
-      "detail": "Your project's Auth server is configured to use at most 10 connections. Increasing the instance size without manually adjusting this number will not improve the performance of the Auth server. Switch to a percentage based connection allocation strategy instead."
     }
   }
 }

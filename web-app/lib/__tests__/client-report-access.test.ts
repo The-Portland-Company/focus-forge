@@ -72,8 +72,11 @@ test("public: anyone, no session lookup", async () => {
 
 test("passcode: no cookie -> form; valid cookie -> allow; members and listed emails also pass", async () => {
   const l = link({ access_mode: "passcode", allowed_emails: ["c@x.com"], passcode_version: 3 });
-  assert.equal(await decideAccess(l, deps(null)), "passcode");
-  assert.equal(await decideAccess(l, deps(viewer({ verifiedEmail: "nobody@x.com" }))), "passcode");
+  assert.equal(await decideAccess(l, deps(null)), "choice"); // lists emails: sign-in offered above the form
+  assert.equal(await decideAccess(link({ access_mode: "passcode" }), deps(null)), "passcode"); // no emails listed: form
+  assert.equal(await decideAccess(l, deps(viewer({ verifiedEmail: "nobody@x.com" }))), "passcode-noaccess");
+  assert.equal(await decideAccess(l, deps(viewer({ userId: null, verifiedEmail: "c@x.com" }))), "allow"); // no Forge profile needed
+  assert.equal(await decideAccess(l, deps(viewer({ userId: null, verifiedEmail: null }))), "passcode-noaccess"); // unverified email
   assert.equal(await decideAccess(l, deps(null, [], makeUnlockCookieValue(l, NOW))), "allow");
   assert.equal(await decideAccess(l, deps(viewer({ verifiedEmail: "c@x.com" }))), "allow");
   assert.equal(await decideAccess(l, deps(viewer(), ["u1"])), "allow");
@@ -240,6 +243,41 @@ test("GET: members link renders for a member, no-store; public link renders with
   assert.equal(ok.headers.get("content-security-policy"), REPORT_HEADERS["Content-Security-Policy"]);
   const p = world("public");
   assert.equal((await handleReportGet(get(p.token), p.token, rdeps(p.admin))).status, 200);
+});
+
+test("GET: passcode link that lists emails offers sign-in above the passcode form (signed out); neutral no-access line when signed in but not entitled", async () => {
+  const w = world("passcode", { allowed_emails: ["ricky@x.com"] });
+  const deep = new Request(`https://forge.example.com/report/${w.token}?done=1&proof=task-1.0&x=%22%3E%3Cb%3E`);
+  const res = await handleReportGet(deep, w.token, rdeps(w.admin));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  assert.equal(res.headers.get("content-security-policy"), PASSCODE_HEADERS["Content-Security-Policy"]);
+  assert.match(res.headers.get("content-security-policy")!, /script-src 'none'/);
+  const html = await res.text();
+  const href = html.match(/<a class="btn" href="([^"]+)">Sign in to Focus Forge<\/a>/)![1].replace(/&amp;/g, "&");
+  assert.equal(href.startsWith("/auth/login?next="), true);
+  const next = new URL(href, "https://x.test").searchParams.get("next")!;
+  assert.equal(next.startsWith(`/report/${w.token}?`), true);
+  assert.match(next, /done=1/);
+  assert.match(next, /proof=task-1\.0/);
+  assert.doesNotMatch(next, /x=|<b|%3C/); // unknown params are not carried
+  assert.ok(html.indexOf("Sign in to Focus Forge") < html.indexOf("<form method=\"post\""));
+  assert.match(html, /Or enter the passcode/);
+  assert.doesNotMatch(html, /<script|ricky@x\.com|Proj/);
+  // signed in, not listed, not a member: passcode form only plus one neutral line, no emails shown
+  const other = await handleReportGet(deep, w.token, rdeps(w.admin, { userId: null, verifiedEmail: "nobody@x.com" }));
+  const oh = await other.text();
+  assert.match(oh, /does not have access to this report/);
+  assert.match(oh, /<form method="post"/);
+  assert.doesNotMatch(oh, /Sign in to Focus Forge|ricky@x\.com/);
+  // a verified, listed email with no Forge profile reads the report
+  const ok = await handleReportGet(deep, w.token, rdeps(w.admin, { userId: null, verifiedEmail: "Ricky@x.com" }));
+  assert.equal(ok.status, 200);
+  assert.doesNotMatch(await ok.text(), /<form method="post"/);
+  // no emails listed: today's passcode-only page, no sign-in, no note
+  const plain = world("passcode");
+  const ph = await (await handleReportGet(get(plain.token), plain.token, rdeps(plain.admin))).text();
+  assert.doesNotMatch(ph, /Sign in to Focus Forge|does not have access/);
 });
 
 test("GET: passcode link shows the form with a nonce cookie and form-action 'self' only on that page", async () => {

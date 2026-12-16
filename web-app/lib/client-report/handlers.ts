@@ -47,22 +47,24 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "no-referrer",
 };
 
-/** Sign-in redirect; carries only a same-origin path. No body, no detail. */
-function loginRedirect(token: string, query: string): Response {
-  // `query` is rebuilt from validated digits by openQuery, never copied from the request.
+/** The sign-in path; carries only a same-origin return path. */
+function loginPath(token: string, query: string): string {
+  // `query` is rebuilt from validated parts by openQuery, never copied from the request.
   const next = isWellFormedReportToken(token) ? `/report/${token}${query}` : "/";
-  return new Response(null, {
-    status: 303,
-    headers: { ...SECURITY_HEADERS, Location: `/auth/login?next=${encodeURIComponent(next)}` },
-  });
+  return `/auth/login?next=${encodeURIComponent(next)}`;
 }
 
-function passcodeForm(token: string, failed: boolean, status: number, now: Date, query = ""): Response {
+/** Sign-in redirect. No body, no detail. */
+function loginRedirect(token: string, query: string): Response {
+  return new Response(null, { status: 303, headers: { ...SECURITY_HEADERS, Location: loginPath(token, query) } });
+}
+
+function passcodeForm(token: string, failed: boolean, status: number, now: Date, query = "", extra: { signInHref?: string; noAccess?: boolean } = {}): Response {
   const { formToken, nonce } = makeFormToken(hashReportToken(token), now);
   const headers = new Headers(PASSCODE_HEADERS);
   headers.append("Set-Cookie", nonceSetCookie(token, nonce));
   return new Response(
-    renderPasscodeHtml({ action: `/report/${token}/unlock${query}`, formToken, failed }),
+    renderPasscodeHtml({ action: `/report/${token}/unlock${query}`, formToken, failed, ...extra }),
     { status, headers },
   );
 }
@@ -85,6 +87,8 @@ export async function handleReportGet(request: Request, token: string, deps: Rep
     if (decision === "login") return loginRedirect(token, query);
     if (decision === "notfound" || !link) return notFoundResponse();
     if (decision === "passcode") return passcodeForm(token, false, 200, now, query);
+    if (decision === "choice") return passcodeForm(token, false, 200, now, query, { signInHref: loginPath(token, query) });
+    if (decision === "passcode-noaccess") return passcodeForm(token, false, 200, now, query, { noAccess: true });
 
     const report = await loadClientReport(deps.admin, link.project_id, {
       createdBy: link.created_by,
