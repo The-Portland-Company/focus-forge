@@ -229,6 +229,7 @@ import {
   normalizeEmailPanelWidthOverride,
 } from "@/lib/email-inbox/panel-width";
 import { cn } from "@/lib/utils";
+import { startVisibilityPoller } from "@/lib/visibility-poller";
 
 // Heavy, interaction-only modals are lazy-loaded so they stay out of the
 // initial inbox client bundle. They only render once the user opens an email,
@@ -295,7 +296,12 @@ const DEFAULT_PROFILE_SETTINGS = JSON.stringify(
 // sooner via realtime); background reprocess churn no longer disturbs the list
 // between ticks (see reconcileAdditive), so there is no reason to poll faster
 // when realtime is disconnected.
-const INBOX_REFRESH_INTERVAL_MS = 60 * 1000;
+// Safety-net poll cadence for the open inbox. New mail normally arrives via the
+// IMAP IDLE worker + Supabase Realtime, so while realtime is connected the poll
+// only needs to reconcile stragglers; without realtime it is the primary path.
+// A hidden tab pauses polling entirely and catches up when it becomes visible.
+const INBOX_REFRESH_INTERVAL_MS = 2 * 60 * 1000;
+const INBOX_REFRESH_INTERVAL_REALTIME_MS = 5 * 60 * 1000;
 
 /**
  * How long after a click background snapshots wait before replacing the list.
@@ -4019,13 +4025,24 @@ export function EmailInboxView({
       }
     })();
 
-    const pollIntervalMs = INBOX_REFRESH_INTERVAL_MS;
+    const pollIntervalMs = isRealtimeConnected
+      ? INBOX_REFRESH_INTERVAL_REALTIME_MS
+      : INBOX_REFRESH_INTERVAL_MS;
 
-    const interval = window.setInterval(() => {
-      void (async () => {
+    return startVisibilityPoller({
+      visibleMs: pollIntervalMs,
+      hiddenMs: null,
+      run: async () => {
         try {
           const result = await syncDueMailboxes(mailboxesRef.current);
-          if (result.syncedMailboxCount > 0 || result.changedThreadCount > 0) {
+          // With realtime connected, thread row changes (including the
+          // background read-state reconcile) are pushed to us, so a sync that
+          // changed nothing needs no refetch. Without realtime, keep the
+          // refetch so provider-side read/unread changes still surface.
+          const shouldRefresh = isRealtimeConnected
+            ? result.changedThreadCount > 0
+            : result.syncedMailboxCount > 0 || result.changedThreadCount > 0;
+          if (shouldRefresh) {
             await refreshInboxStateRef.current?.({
               allowBrowserNotifications: true,
               // Mailboxes change rarely; the interval branch was the only
@@ -4036,12 +4053,8 @@ export function EmailInboxView({
         } catch {
           // Keep polling silent while the user is working in the inbox.
         }
-      })();
-    }, pollIntervalMs);
-
-    return () => {
-      window.clearInterval(interval);
-    };
+      },
+    });
   }, [view, isRealtimeConnected]);
 
   // Opening or refreshing the inbox must pull mail from the providers, not just

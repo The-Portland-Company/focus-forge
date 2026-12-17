@@ -142,7 +142,11 @@ import {
   getBulkSelectionState,
   setBulkSelectionForTaskIds,
 } from "@/lib/project-bulk-selection";
-import { shouldShowInboxItemInToday } from "@/lib/email-inbox/shared";
+import {
+  isEmailInboxView,
+  shouldShowInboxItemInToday,
+} from "@/lib/email-inbox/shared";
+import { startVisibilityPoller } from "@/lib/visibility-poller";
 import { mergeDatabasePayload } from "@/lib/database-state";
 import { diffFreshTaskIds, diffFreshInboxItemIds } from "@/lib/fresh-data-diff";
 import { DailyPlanCard } from "@/components/daily-plan-card";
@@ -166,8 +170,12 @@ import {
 // quickly a *server-side* change is surfaced to this client. We poll faster
 // when the tab is visible (user is actively waiting on mail) and back off when
 // hidden to avoid needless round-trips and provider pressure.
-const EMAIL_BACKGROUND_SYNC_INTERVAL_VISIBLE_MS = 60 * 1000;
-const EMAIL_BACKGROUND_SYNC_INTERVAL_HIDDEN_MS = 60 * 1000;
+// Cadence of the global (all-views) background mail sync. The IMAP IDLE worker
+// already pushes new mail server-side and Realtime delivers it to the client,
+// so this poll is only a safety net. It was 60s visible AND hidden, which made
+// every open tab (including forgotten background ones) hammer the database.
+const EMAIL_BACKGROUND_SYNC_INTERVAL_VISIBLE_MS = 3 * 60 * 1000;
+const EMAIL_BACKGROUND_SYNC_INTERVAL_HIDDEN_MS = 10 * 60 * 1000;
 const PROJECT_SECTION_LAYOUT_STORAGE_KEY = "focus-forge:project-section-layout";
 
 // Whether the project view should hydrate its header (name + color) from the
@@ -586,6 +594,8 @@ export default function ViewPage({
   const { user } = useAuth();
   const { showError, showSuccess, showInfo } = useToast();
   const view = params.view as string;
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const popoutThreadId = view.startsWith("email-")
     ? searchParams.get("threadId")
     : null;
@@ -1510,6 +1520,11 @@ export default function ViewPage({
     let cancelled = false;
 
     const runBackgroundEmailSync = async () => {
+      // The inbox view runs its own (realtime-aware) sync loop; skip this
+      // global one while it is open so the same mailboxes are not polled twice.
+      if (isEmailInboxView(viewRef.current)) {
+        return;
+      }
       try {
         const response = await fetch("/api/email/mailboxes/sync-due", {
           method: "POST",
@@ -1521,10 +1536,13 @@ export default function ViewPage({
           return;
         }
 
+        // Only refetch the whole database when mail actually changed. A sync
+        // that found nothing new used to trigger a full tasks/projects/orgs
+        // refetch every minute (syncedMailboxCount > 0 is true on every
+        // successful no-op sync).
         const changedThreadCount = Number(payload?.changedThreadCount || 0);
-        const syncedMailboxCount = Number(payload?.syncedMailboxCount || 0);
 
-        if (changedThreadCount > 0 || syncedMailboxCount > 0) {
+        if (changedThreadCount > 0) {
           await fetchData({ includeInboxItems: true });
         }
       } catch {
@@ -1542,42 +1560,16 @@ export default function ViewPage({
       void runBackgroundEmailSync();
     }, 1500);
 
-    let interval: number | undefined;
-
-    const scheduleInterval = () => {
-      if (interval !== undefined) {
-        window.clearInterval(interval);
-      }
-      const hidden =
-        typeof document !== "undefined" &&
-        document.visibilityState === "hidden";
-      const delay = hidden
-        ? EMAIL_BACKGROUND_SYNC_INTERVAL_HIDDEN_MS
-        : EMAIL_BACKGROUND_SYNC_INTERVAL_VISIBLE_MS;
-      interval = window.setInterval(() => {
-        void runBackgroundEmailSync();
-      }, delay);
-    };
-
-    const handleVisibilityChange = () => {
-      // Re-pace the timer, and sync immediately on becoming visible so mail
-      // that arrived while the tab was hidden shows up without waiting a tick.
-      if (document.visibilityState === "visible") {
-        void runBackgroundEmailSync();
-      }
-      scheduleInterval();
-    };
-
-    scheduleInterval();
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const stopPoller = startVisibilityPoller({
+      run: runBackgroundEmailSync,
+      visibleMs: EMAIL_BACKGROUND_SYNC_INTERVAL_VISIBLE_MS,
+      hiddenMs: EMAIL_BACKGROUND_SYNC_INTERVAL_HIDDEN_MS,
+    });
 
     return () => {
       cancelled = true;
       window.clearTimeout(initialSyncTimer);
-      if (interval !== undefined) {
-        window.clearInterval(interval);
-      }
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      stopPoller();
     };
     // `view` is intentionally not a dependency: the background sync is global,
     // so re-running it on every navigation only re-issued the provider sync.

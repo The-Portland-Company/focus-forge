@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SkeletonOrganization } from "@/components/skeleton-loader";
 import { useRouter } from "next/navigation";
+import { startVisibilityPoller } from "@/lib/visibility-poller";
 import {
   getProjectOrganizationIds,
   isSharedProject,
@@ -743,11 +744,13 @@ export function Sidebar({
 
   useEffect(() => {
     void loadCurrentTimer();
-    const interval = window.setInterval(() => {
-      void loadCurrentTimer();
-    }, 30000);
-
-    return () => window.clearInterval(interval);
+    // Pause while the tab is hidden (nobody sees the timer); catch up as soon as
+    // it is visible again after a minute or more away.
+    return startVisibilityPoller({
+      run: loadCurrentTimer,
+      visibleMs: 60 * 1000,
+      hiddenMs: null,
+    });
   }, []);
 
   useEffect(() => {
