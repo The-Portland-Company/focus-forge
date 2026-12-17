@@ -46,6 +46,7 @@ const mintTpcToken = (overrides: Record<string, unknown> = {}) =>
     scope: "forge:read forge:write",
     app: "forge",
     email: "spencer@example.com",
+    email_verified: true,
     orgs: [],
     client_id: "swarm-tester-focus-forge",
     ...overrides,
@@ -85,23 +86,15 @@ const withStubbedFetch = async (
       // JWT check fails fast and falls through to the TPC check.
       return new Response(JSON.stringify({ message: "invalid JWT" }), { status: 401 });
     }
+    if (url.includes("/oauth/userinfo")) {
+      // No userinfo in this test: only the token's own email claim is used.
+      return new Response(null, { status: 404 });
+    }
     if (url.includes("/rest/v1/profiles") && method === "GET") {
+      // resolveForgeProfile reads plain row arrays (no .maybeSingle()).
       const isSubLookup = url.includes("tpc_sub=eq.");
       const row = isSubLookup ? fixture.bySub : fixture.byEmail;
-      if (!row) {
-        // PostgREST's "single row expected, 0 returned" shape — what
-        // supabase-js's .maybeSingle() turns into { data: null, error: null }.
-        return new Response(
-          JSON.stringify({
-            code: "PGRST116",
-            details: "Results contain 0 rows",
-            hint: null,
-            message: "JSON object requested, multiple (or no) rows returned",
-          }),
-          { status: 406, headers: { "content-type": "application/json" } },
-        );
-      }
-      return new Response(JSON.stringify(row), {
+      return new Response(JSON.stringify(row ? [row] : []), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -152,7 +145,7 @@ test("resolves a TPC Auth access token to the Forge profile matched by tpc_sub",
   );
 });
 
-test("falls back to a case-insensitive email match and persists tpc_sub on the hit", async () => {
+test("falls back to a verified (lowercased) email match and persists tpc_sub on the hit", async () => {
   await withStubbedFetch(
     { bySub: null, byEmail: { id: FORGE_PROFILE_ID, email: "spencer@example.com" } },
     async (calls) => {
@@ -167,9 +160,9 @@ test("falls back to a case-insensitive email match and persists tpc_sub on the h
   );
 });
 
-test("rejects a TPC Auth token whose identity matches no Forge profile", async () => {
+test("rejects a TPC Auth token with no verified email and no linked profile", async () => {
   await withStubbedFetch({ bySub: null, byEmail: null }, async () => {
-    const token = await mintTpcToken();
+    const token = await mintTpcToken({ email_verified: false });
     const auth = await verifyMobileAccessTokenOrPat(`Bearer ${token}`, ["read"]);
     assert.equal(auth.ok, false);
     if (!auth.ok) {
