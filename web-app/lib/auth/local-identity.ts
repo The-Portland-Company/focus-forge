@@ -8,13 +8,13 @@
 //
 // 1. `resolveForgeProfile(ctx, accessToken?)` is the single identity-mapping
 //    rule for the whole app: resolve by `profiles.tpc_sub` first (fast path),
-//    then fall back to a case-insensitive match on a *verified* email
-//    (from the token's `email` claim, or — when the caller passes an access
-//    token — TPC Auth's userinfo endpoint), persisting the mapping on a hit.
-//    An unverified/absent email never links an identity. This mirrors
-//    lib/mobile/api.ts's `verifyMobileAccessTokenOrPat`, which is the other
-//    caller of this function — previously the two had separately-maintained
-//    copies of this logic; don't let a third one grow back.
+//    then by exact lowercase match against ALL of the caller's *verified*
+//    emails (token claim + TPC Auth userinfo `emails`), (re)linking
+//    `tpc_sub` on a unique hit, refusing on ambiguity, and auto-creating a
+//    profile when nothing matches. An unverified/absent email never links or
+//    creates. See `resolveForgeProfileWith` for the full rules. This mirrors
+//    lib/mobile/api.ts's `verifyMobileAccessTokenOrPat`, the other caller;
+//    don't let a third copy of this logic grow back.
 //
 // 2. `resolveLocalUser(viewer)` is the web-session wrapper around it, for
 //    routes/pages using `getViewer()`.
@@ -31,6 +31,7 @@
 //    mechanical `getViewer()` swap in the API routes safe: routes keep using
 //    the same RLS-scoped `supabase` client shape, just sourced from a TPC
 //    viewer instead of a Supabase cookie session.
+import { randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { createClient as createSupabaseJsClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
@@ -52,66 +53,178 @@ export interface TpcIdentity {
 const localUserCache = new Map<string, { expires: number; user: LocalUser | null }>();
 const CACHE_TTL_MS = 30_000;
 
+/** The caller's verified emails, lowercased/deduped, `primary` first. */
+export interface VerifiedEmails {
+  primary: string | null;
+  all: string[];
+}
+
+// Conservative shape check. Values go into a PostgREST `in.(...)` list, so
+// reject anything that could break out of it (quotes, commas, parens,
+// backslashes, whitespace). `_` and `%` are fine: `in` is exact equality, so
+// they are literals, never wildcards.
+const SAFE_EMAIL = /^[^\s"',()\\]+@[^\s"',()\\]+$/;
+
+export function normalizeEmails(list: unknown[]): string[] {
+  const out: string[] = [];
+  for (const raw of list) {
+    if (typeof raw !== "string") continue;
+    const e = raw.trim().toLowerCase();
+    if (e && SAFE_EMAIL.test(e) && !out.includes(e)) out.push(e);
+  }
+  return out;
+}
+
 /**
- * Best-effort fetch of the caller's verified email from the TPC Auth
- * userinfo endpoint, for access tokens that don't carry an `email` claim.
+ * Best-effort fetch of the caller's VERIFIED emails from TPC Auth userinfo.
+ * Reads the `emails` array (verified, includes primary); falls back to the
+ * single `email` when `emails` is absent (older TPC Auth deploys).
  */
-async function fetchTpcUserinfoEmail(accessToken: string): Promise<string | null> {
+async function fetchTpcUserinfoEmails(accessToken: string): Promise<string[]> {
   try {
     const issuer = resolveIssuer();
     const res = await fetch(`${issuer}/oauth/userinfo`, {
       headers: { authorization: `Bearer ${accessToken}` },
     });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { email?: unknown; email_verified?: unknown };
-    if (body?.email_verified === false) return null;
-    return typeof body?.email === "string" && body.email ? body.email : null;
+    if (!res.ok) return [];
+    const body = (await res.json()) as {
+      email?: unknown;
+      email_verified?: unknown;
+      emails?: unknown;
+    };
+    if (Array.isArray(body?.emails)) {
+      // Server contract: every entry is already verified.
+      const list = body.emails as unknown[];
+      return normalizeEmails(
+        typeof body.email === "string" && body.email_verified !== false
+          ? [body.email, ...list]
+          : list,
+      );
+    }
+    if (body?.email_verified === false) return [];
+    return typeof body?.email === "string" ? normalizeEmails([body.email]) : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
+type AdminClient = ReturnType<typeof getAdminClient>;
+
+export interface ResolveDeps {
+  svc: AdminClient;
+  fetchEmails: (accessToken: string) => Promise<string[]>;
+}
+
 /**
- * TPC subs are NOT Forge ids — a TPC access token authenticates a real
- * person or service, but Forge's `created_by`/`assigned_to`/`profiles.id`
- * etc. are the pre-existing local ids. Resolve the caller's Forge profile by
- * `tpc_sub` first (fast path, set once we've matched by email), falling back
- * to a case-insensitive email match, persisting the mapping on a hit.
- * Returns null when no Forge profile can be found — callers must not proceed
- * with an unmapped id. `accessToken`, when given, lets a token without an
- * `email` claim resolve its verified email via userinfo.
+ * TPC subs are NOT Forge ids — Forge's `created_by`/`assigned_to`/`profiles.id`
+ * etc. are local ids. Resolve the caller's Forge profile ONCE and stay linked:
+ *
+ * 1. Fast path: `profiles.tpc_sub = sub`.
+ * 2. Else match `profiles.email` (exact, lowercase equality) against ALL of the
+ *    caller's VERIFIED emails (userinfo `emails`, else the single token /
+ *    userinfo `email`).
+ *    - exactly one profile: (re)link it — set `tpc_sub = sub`, even if it was
+ *      NULL or held a different stale value — and return it.
+ *    - several distinct profiles: ambiguous; refuse (null) and log.
+ *    - none: auto-create a profile keyed to `sub` + primary verified email.
+ *
+ * SECURITY: the re-link (including overwriting a stale tpc_sub) is safe ONLY
+ * because the match is on an email the identity provider VERIFIED for this
+ * caller; that proves ownership of the profile's email. An unverified or
+ * absent email NEVER links or creates anything (returns null). Never add a
+ * code path here that links on an unverified claim.
  */
+export async function resolveForgeProfileWith(
+  ctx: TpcIdentity,
+  accessToken: string | undefined,
+  deps: ResolveDeps,
+): Promise<LocalUser | null> {
+  const { svc } = deps;
+
+  const bySub = await findBySub(svc, ctx.sub);
+  if (bySub) return bySub;
+
+  const claimEmail = ctx.claims?.email_verified === false ? undefined : ctx.email;
+  const emails = normalizeEmails([
+    ...(claimEmail ? [claimEmail] : []),
+    ...(accessToken ? await deps.fetchEmails(accessToken) : []),
+  ]);
+  if (emails.length === 0) return null;
+
+  const { data: matches, error } = await svc
+    .from("profiles")
+    .select("id, email, tpc_sub")
+    .in("email", emails);
+  if (error) {
+    console.error("[forge-identity] profile lookup failed", error.message);
+    return null;
+  }
+
+  const rows = (matches ?? []) as Array<{ id: string; email: string | null; tpc_sub: string | null }>;
+  const distinct = [...new Map(rows.map((r) => [String(r.id), r])).values()];
+
+  if (distinct.length > 1) {
+    console.error(
+      "[forge-identity] ambiguous: verified emails match multiple profiles; refusing to link",
+      { sub: ctx.sub, profileIds: distinct.map((r) => String(r.id)) },
+    );
+    return null;
+  }
+
+  if (distinct.length === 1) {
+    const row = distinct[0];
+    if (row.tpc_sub !== ctx.sub) {
+      const { error: upErr } = await svc
+        .from("profiles")
+        .update({ tpc_sub: ctx.sub })
+        .eq("id", row.id);
+      if (upErr) {
+        // Unique index on tpc_sub: a concurrent request may have linked first.
+        const raced = await findBySub(svc, ctx.sub);
+        if (raced) return raced;
+        console.error("[forge-identity] relink failed", upErr.message);
+        return null;
+      }
+    }
+    return { id: String(row.id), email: row.email ?? "" };
+  }
+
+  // No profile owns any verified email: create one. Nothing is copied from
+  // any other profile.
+  const email = emails[0];
+  const { data: created, error: insErr } = await svc
+    .from("profiles")
+    .insert({ id: randomUUID(), email, tpc_sub: ctx.sub })
+    .select("id, email")
+    .maybeSingle();
+  if (insErr || !created?.id) {
+    const raced = await findBySub(svc, ctx.sub);
+    if (raced) return raced;
+    console.error("[forge-identity] auto-create failed", insErr?.message);
+    return null;
+  }
+  return { id: String(created.id), email: created.email ?? email };
+}
+
+async function findBySub(svc: AdminClient, sub: string): Promise<LocalUser | null> {
+  const { data } = await svc
+    .from("profiles")
+    .select("id, email")
+    .eq("tpc_sub", sub)
+    .limit(1);
+  const row = data?.[0];
+  return row?.id ? { id: String(row.id), email: row.email ?? "" } : null;
+}
+
+/** See `resolveForgeProfileWith`. `accessToken` lets userinfo supply verified emails. */
 export async function resolveForgeProfile(
   ctx: TpcIdentity,
   accessToken?: string,
 ): Promise<LocalUser | null> {
-  const svc = getAdminClient();
-
-  const { data: bySub } = await svc
-    .from("profiles")
-    .select("id, email")
-    .eq("tpc_sub", ctx.sub)
-    .maybeSingle();
-  if (bySub?.id) return { id: String(bySub.id), email: bySub.email ?? "" };
-
-  // Only a verified email may link a TPC identity to an existing profile.
-  const tokenEmail = ctx.claims?.email_verified === false ? undefined : ctx.email;
-  const email = tokenEmail || (accessToken ? await fetchTpcUserinfoEmail(accessToken) : null);
-  if (!email) return null;
-
-  const { data: byEmail } = await svc
-    .from("profiles")
-    .select("id, email")
-    .ilike("email", email)
-    .maybeSingle();
-  if (!byEmail?.id) return null;
-
-  // Persist the mapping so future calls hit the tpc_sub fast path. Awaited
-  // (not fire-and-forget): supabase-js query builders are lazy thenables and
-  // never issue the request unless awaited/`.then()`-ed.
-  await svc.from("profiles").update({ tpc_sub: ctx.sub }).eq("id", byEmail.id);
-
-  return { id: String(byEmail.id), email: byEmail.email ?? "" };
+  return resolveForgeProfileWith(ctx, accessToken, {
+    svc: getAdminClient(),
+    fetchEmails: fetchTpcUserinfoEmails,
+  });
 }
 
 /** Look up the local `profiles` row for a TPC viewer. See `resolveForgeProfile`. */
