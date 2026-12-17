@@ -4,7 +4,6 @@ import { requireProjectAdmin } from "@/lib/api/authz";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { generateReportToken, hashReportToken, normalizeAccessMode } from "@/lib/client-report/token";
 import { parseAccessSettings, planAccessUpdate } from "@/lib/client-report/settings";
-import { hashPasscode } from "@/lib/project-share";
 
 // Owner-side management of Client Report links. Authenticated (session) and
 // limited to project owners/managers, verified here on the server. The table
@@ -22,12 +21,10 @@ function toClientLink(row: any) {
     last_viewed_at: row.last_viewed_at,
     access_mode: normalizeAccessMode(row.access_mode),
     allowed_emails: Array.isArray(row.allowed_emails) ? row.allowed_emails : [],
-    // Only whether one is set. The passcode and its hash are never returned.
-    has_passcode: !!row.passcode_hash,
   };
 }
 
-const LINK_COLUMNS = "id,created_at,expires_at,last_viewed_at,access_mode,allowed_emails,passcode_hash";
+const LINK_COLUMNS = "id,created_at,expires_at,last_viewed_at,access_mode,allowed_emails";
 
 async function authorize(projectId: string) {
   if (!UUID_RE.test(projectId)) {
@@ -92,7 +89,7 @@ export async function POST(
     const parsed = parseAccessSettings(body);
     if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
     // New links default to members-only unless the owner picks another mode.
-    const plan = planAccessUpdate({ access_mode: "members", ...parsed.value }, null, hashPasscode);
+    const plan = planAccessUpdate({ access_mode: "members", ...parsed.value }, null);
     if ("error" in plan) return NextResponse.json({ error: plan.error }, { status: 400 });
 
     const admin = getAdminClient();

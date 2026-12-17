@@ -181,12 +181,6 @@ body:has(.modal :target){overflow:hidden}
 .listed{margin:1.25rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
 mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2px var(--ask-edge);border-radius:3px;scroll-margin-top:4rem}
 .jump,.lti{display:inline-block;margin:.4rem .6rem 0 0;font-size:.85rem}
-.gate{max-width:26rem;margin:15vh auto 0;padding:1.5rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
-.gate h1{font-size:1.2rem;margin:.75rem 0 .5rem}
-.gate label{display:block;margin:1rem 0 .35rem;font-size:.85rem;color:var(--muted-foreground)}
-.gate input[type=password]{box-sizing:border-box;width:100%;padding:.6rem .75rem;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:var(--radius);font:inherit}
-.gate button{margin-top:1rem;width:100%;padding:.6rem .75rem;background:var(--accent);color:#09090b;border:0;border-radius:var(--radius);font:inherit;font-weight:600;cursor:pointer}
-.gate a.btn{display:block;box-sizing:border-box;margin-top:1rem;width:100%;padding:.6rem .75rem;background:var(--accent);color:#09090b;border-radius:var(--radius);font-weight:600;text-align:center;text-decoration:none}.gate .or{margin-top:1.25rem}.gate .err{margin:.75rem 0 0;padding:.5rem .75rem;border:1px solid var(--need-edge);background:var(--need);border-radius:var(--radius);font-size:.85rem}
 .modal .sheet.wide{max-width:72rem}
 .panes{display:grid;grid-template-columns:minmax(0,1fr);overflow:auto;min-height:0;overscroll-behavior:contain}
 .panes>div{min-width:0;padding:1rem 1.25rem}
@@ -762,34 +756,5 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
     `<progress max="${Math.max(report.total, 1)}" value="${report.done}" aria-label="${report.done} of ${report.total} complete"></progress></div></header>` +
     `${usesSwarm ? AS_LOGO_SPRITE : ""}${ask}${groups}${report.groups.length === 0 ? "<p>Nothing to report yet.</p>" : ""}${emails}${modals.join("")}${doneModals.join("")}</main><!--/email_off-->` +
     `<footer>The Portland Company</footer></body></html>`
-  );
-}
-
-
-/**
- * The passcode form page. Generic on purpose: it names nothing about the
- * project and renders identically for a wrong passcode, a locked link and an
- * unknown or revoked link, so it reveals nothing about the link.
- */
-export function renderPasscodeHtml(opts: { action: string; formToken: string; failed: boolean; signInHref?: string; noAccess?: boolean }): string {
-  return (
-    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">` +
-    `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-    `<meta name="color-scheme" content="dark light">` +
-    `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">` +
-    `<title>Enter passcode</title><style>${REPORT_CSS}</style></head>` +
-    `<body><main><div class="gate"><div class="brand">${LOGO_SVG}<span>Focus: Forge</span></div>` +
-    `<h1>This report is protected</h1>` +
-    (opts.signInHref
-      ? `<a class="btn" href="${escapeHtml(opts.signInHref)}">Sign in to Focus Forge</a><p class="meta or">Or enter the passcode you were given.</p>`
-      : `<p class="meta">${opts.noAccess ? "This account does not have access to this report. " : ""}Enter the passcode you were given.</p>`) +
-    (opts.failed
-      ? `<p class="err" role="alert">That passcode did not work, or there were too many attempts. Wait a few minutes and try again.</p>`
-      : "") +
-    `<form method="post" action="${escapeHtml(opts.action)}" autocomplete="off">` +
-    `<input type="hidden" name="ft" value="${escapeHtml(opts.formToken)}">` +
-    `<label for="pc">Passcode</label>` +
-    `<input id="pc" name="passcode" type="password" required maxlength="200" autocomplete="off" autofocus>` +
-    `<button type="submit">Open report</button></form></div></main></body></html>`
   );
 }
