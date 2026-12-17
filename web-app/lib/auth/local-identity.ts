@@ -10,8 +10,8 @@
 //    rule for the whole app: resolve by `profiles.tpc_sub` first (fast path),
 //    then by exact lowercase match against ALL of the caller's *verified*
 //    emails (token claim + TPC Auth userinfo `emails`), (re)linking
-//    `tpc_sub` on a unique hit, refusing on ambiguity, and auto-creating a
-//    profile when nothing matches. An unverified/absent email never links or
+//    `tpc_sub` on a unique hit, refusing on ambiguity, and returning
+//    null when nothing matches. An unverified/absent email never links or
 //    creates. See `resolveForgeProfileWith` for the full rules. This mirrors
 //    lib/mobile/api.ts's `verifyMobileAccessTokenOrPat`, the other caller;
 //    don't let a third copy of this logic grow back.
@@ -31,7 +31,6 @@
 //    mechanical `getViewer()` swap in the API routes safe: routes keep using
 //    the same RLS-scoped `supabase` client shape, just sourced from a TPC
 //    viewer instead of a Supabase cookie session.
-import { randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { createClient as createSupabaseJsClient } from "@supabase/supabase-js";
 import { getAdminClient } from "@/lib/supabase/admin";
@@ -126,12 +125,12 @@ export interface ResolveDeps {
  *    - exactly one profile: (re)link it — set `tpc_sub = sub`, even if it was
  *      NULL or held a different stale value — and return it.
  *    - several distinct profiles: ambiguous; refuse (null) and log.
- *    - none: auto-create a profile keyed to `sub` + primary verified email.
+ *    - none: return null (never creates a profile; profiles.id FKs auth.users).
  *
  * SECURITY: the re-link (including overwriting a stale tpc_sub) is safe ONLY
  * because the match is on an email the identity provider VERIFIED for this
  * caller; that proves ownership of the profile's email. An unverified or
- * absent email NEVER links or creates anything (returns null). Never add a
+ * absent email NEVER links anything (returns null). Never add a
  * code path here that links on an unverified claim.
  */
 export async function resolveForgeProfileWith(
@@ -144,7 +143,11 @@ export async function resolveForgeProfileWith(
   const bySub = await findBySub(svc, ctx.sub);
   if (bySub) return bySub;
 
-  const claimEmail = ctx.claims?.email_verified === false ? undefined : ctx.email;
+  // A token-claim email counts ONLY when the claim says `email_verified ===
+  // true`. Absent or false means unverified (same rule as
+  // lib/client-report/viewer.ts). Verified emails otherwise come from
+  // userinfo, whose `emails` are verified by contract.
+  const claimEmail = ctx.claims?.email_verified === true ? ctx.email : undefined;
   const emails = normalizeEmails([
     ...(claimEmail ? [claimEmail] : []),
     ...(accessToken ? await deps.fetchEmails(accessToken) : []),
@@ -189,21 +192,10 @@ export async function resolveForgeProfileWith(
     return { id: String(row.id), email: row.email ?? "" };
   }
 
-  // No profile owns any verified email: create one. Nothing is copied from
-  // any other profile.
-  const email = emails[0];
-  const { data: created, error: insErr } = await svc
-    .from("profiles")
-    .insert({ id: randomUUID(), email, tpc_sub: ctx.sub })
-    .select("id, email")
-    .maybeSingle();
-  if (insErr || !created?.id) {
-    const raced = await findBySub(svc, ctx.sub);
-    if (raced) return raced;
-    console.error("[forge-identity] auto-create failed", insErr?.message);
-    return null;
-  }
-  return { id: String(created.id), email: created.email ?? email };
+  // No profile owns any verified email: return null. We never create a
+  // profile here — profiles.id has an FK to auth.users, so provisioning
+  // belongs to the signup flow, not identity resolution.
+  return null;
 }
 
 async function findBySub(svc: AdminClient, sub: string): Promise<LocalUser | null> {
@@ -233,9 +225,24 @@ export async function resolveLocalUser(viewer: Viewer): Promise<LocalUser | null
   const cached = localUserCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.user;
 
-  const user = await resolveForgeProfile({ sub: viewer.sub, email: viewer.email });
+  const user = await resolveLocalUserWith(viewer, {
+    svc: getAdminClient(),
+    fetchEmails: fetchTpcUserinfoEmails,
+  });
   localUserCache.set(cacheKey, { expires: Date.now() + CACHE_TTL_MS, user });
   return user;
+}
+
+/** Uncached, dependency-injected core of `resolveLocalUser` (web-session path). */
+export function resolveLocalUserWith(
+  viewer: Viewer,
+  deps: ResolveDeps,
+): Promise<LocalUser | null> {
+  return resolveForgeProfileWith(
+    { sub: viewer.sub, email: viewer.email, claims: viewer.claims },
+    undefined,
+    deps,
+  );
 }
 
 /** Seconds a `mintScopedJwt` token stays valid for. Keep in sync with the sign call below. */

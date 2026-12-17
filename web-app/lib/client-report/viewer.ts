@@ -20,7 +20,7 @@ export async function resolveReportViewer(): Promise<ReportViewer | null> {
 
   let userId: string | null = null;
   try {
-    userId = (await resolveForgeProfile({ sub: ctx.sub, email: claim === false ? undefined : ctx.email, claims: ctx.claims }))?.id ?? null;
+    userId = (await resolveForgeProfile({ sub: ctx.sub, email: ctx.email, claims: ctx.claims }))?.id ?? null;
   } catch {
     userId = null;
   }

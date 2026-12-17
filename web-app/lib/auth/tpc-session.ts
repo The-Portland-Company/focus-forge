@@ -47,6 +47,8 @@ export interface Viewer {
   sub: string;
   email?: string;
   orgs: AuthContext["orgs"];
+  /** Token claims, so identity mapping can see `email_verified`. */
+  claims?: Record<string, unknown>;
 }
 
 /**
@@ -58,7 +60,7 @@ export interface Viewer {
 export async function getViewer(): Promise<Viewer | null> {
   const ctx = await getTpcSession();
   if (!ctx) return null;
-  return { sub: ctx.sub, email: ctx.email, orgs: ctx.orgs };
+  return { sub: ctx.sub, email: ctx.email, orgs: ctx.orgs, claims: ctx.claims };
 }
 
 /**

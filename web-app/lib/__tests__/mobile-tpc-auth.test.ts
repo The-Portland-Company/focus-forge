@@ -46,6 +46,7 @@ const mintTpcToken = (overrides: Record<string, unknown> = {}) =>
     scope: "forge:read forge:write",
     app: "forge",
     email: "spencer@example.com",
+    email_verified: true,
     orgs: [],
     client_id: "swarm-tester-focus-forge",
     ...overrides,

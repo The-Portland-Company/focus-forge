@@ -84,13 +84,12 @@ test("refuses on ambiguous multi-profile match", async () => {
   assert.ok(rows.every((r) => r.tpc_sub === null));
 });
 
-test("auto-creates keyed to sub + primary email when none match", async () => {
+test("no match: returns null and never inserts", async () => {
   const rows = [{ id: "p1", email: "other@x.com", tpc_sub: null }];
-  const { out } = await resolve(rows, { sub: "S", email: "Me@Y.com" }, ["me@y.com", "alt@y.com"]);
-  assert.equal(rows.length, 2);
-  assert.equal(rows[1].tpc_sub, "S");
-  assert.equal(rows[1].email, "me@y.com");
-  assert.equal(out?.id, rows[1].id);
+  const { out, log } = await resolve(rows, { sub: "S", email: "me@y.com", claims: { email_verified: true } }, ["me@y.com", "alt@y.com"]);
+  assert.equal(out, null);
+  assert.equal(rows.length, 1);
+  assert.ok(!log.includes("insert"));
 });
 
 test("no verified email: never links or creates", async () => {
@@ -121,4 +120,43 @@ test("wildcard chars are literal: a_b@x.com does not match aXb@x.com", async () 
 test("normalizeEmails drops unsafe values and dedupes", async () => {
   const { normalizeEmails } = await import("@/lib/auth/local-identity");
   assert.deepEqual(normalizeEmails(["A@x.com", "a@x.com", 'b"@x.com', "c@x.com),d", 5, "e f@x.com"]), ["a@x.com"]);
+});
+
+async function web(rows: Row[], viewer: any) {
+  const { resolveLocalUserWith } = await import("@/lib/auth/local-identity");
+  const f = fakeSvc(rows);
+  const out = await resolveLocalUserWith({ orgs: [], ...viewer }, { svc: f.svc, fetchEmails: async () => [] });
+  return { out, log: f.log };
+}
+
+for (const [label, claims] of [
+  ["email_verified:false", { email_verified: false }],
+  ["email_verified absent", {}],
+  ["no claims", undefined],
+] as const) {
+  test(`web path, ${label}: no link, no stale overwrite, no insert`, async () => {
+    const stale = [{ id: "p1", email: "a@x.com", tpc_sub: "STALE" }];
+    const r1 = await web(stale, { sub: "S", email: "a@x.com", claims });
+    assert.equal(r1.out, null);
+    assert.equal(stale[0].tpc_sub, "STALE");
+    const none = [{ id: "p1", email: "other@x.com", tpc_sub: null }];
+    const r2 = await web(none, { sub: "S", email: "a@x.com", claims });
+    assert.equal(r2.out, null);
+    assert.equal(none.length, 1);
+    assert.ok(!r1.log.includes("update") && !r2.log.includes("insert"));
+  });
+}
+
+test("web path, email_verified:true links", async () => {
+  const rows = [{ id: "p1", email: "a@x.com", tpc_sub: "STALE" }];
+  const r = await web(rows, { sub: "S", email: "a@x.com", claims: { email_verified: true } });
+  assert.equal(r.out?.id, "p1");
+  assert.equal(rows[0].tpc_sub, "S");
+});
+
+test("MCP-shaped ctx with email_verified:false and no userinfo emails: no write", async () => {
+  const rows = [{ id: "p1", email: "a@x.com", tpc_sub: null }];
+  const { out, log } = await resolve(rows, { sub: "S", email: "a@x.com", claims: { email_verified: false } }, []);
+  assert.equal(out, null);
+  assert.deepEqual(log.filter((l) => l !== "in"), []);
 });
