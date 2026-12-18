@@ -134,7 +134,7 @@ test("email body is escaped plain text and wrapped in email_off; anchors link bo
   assert.match(html, /<!--email_off-->[\s\S]*<!--\/email_off-->/);
   assert.match(html, /Hi &lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;quotes&quot;/);
   assert.match(html, /id="email-abcd1234"/);
-  assert.match(html, /href="\?ask=\d+"[^>]*>What you asked/); // task -> modal
+  assert.match(html, /href="#ask-task-\d+"[^>]*>What you asked/); // task -> modal
   assert.match(html, /<div class="modal" id="ask-task-\d+" role="dialog" aria-modal="true" aria-labelledby="ask-task-\d+-t">/);
   assert.match(html, /id="task-1"/);
   assert.match(html, /href="#task-1"/); // title, what was done, email back-link

@@ -258,6 +258,36 @@ export function pickMessage(messages: EmailSourceMessage[], askedOn: string | nu
 }
 
 /** Pure: raw rows in (already ordered), whitelisted report out. */
+const normLine = (l: string): string => l.trim().replace(/\s+/g, " ").toLowerCase();
+
+function addLines(seen: Set<string>, text: string): void {
+  for (const l of text.split("\n")) {
+    const n = normLine(l);
+    if (n) seen.add(n);
+  }
+}
+
+/**
+ * Drops lines already seen earlier in the same email (whitespace/case
+ * insensitive), keeps first occurrences in place, collapses blank runs left
+ * behind and trims the ends. Records the kept lines in `seen`.
+ */
+function dedupeLines(text: string, seen: Set<string>): string {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const n = normLine(line);
+    if (n) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      out.push(line);
+    } else if (out.length > 0 && out[out.length - 1].trim() !== "") {
+      out.push("");
+    }
+  }
+  while (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
+  return out.join("\n");
+}
+
 export function buildReport(input: {
   projectName: string | null;
   goals: RawGoal[];
@@ -422,9 +452,12 @@ export function buildReport(input: {
       const listed: string[] = [];
       let total = body.length;
       let haveAttachmentText = false;
+      const seenLines = new Set<string>();
+      addLines(seenLines, body);
       for (const a of (msg.attachments ?? []).slice(0, MAX_ATTACHMENTS)) {
         const name = scrubLine(a.filename, 120, scrub) || "attachment";
-        const text = a.text ? scrubPlainText(a.text.slice(0, MAX_ATTACHMENT_TEXT), scrub) : "";
+        const raw = a.text ? scrubPlainText(a.text.slice(0, MAX_ATTACHMENT_TEXT), scrub) : "";
+        const text = raw ? dedupeLines(raw, seenLines) : "";
         if (text && total + text.length <= MAX_EMAIL_TOTAL) {
           sections.push({ kind: "attachment", heading: name, text });
           total += text.length;
@@ -437,7 +470,7 @@ export function buildReport(input: {
         const seen = new Set<string>();
         for (const key of blocks) {
           const notes = sourceBlocks.get(key)!;
-          const text = scrubPlainText(notes.text, scrub);
+          const text = dedupeLines(scrubPlainText(notes.text, scrub), seenLines);
           if (!text || seen.has(text) || total + text.length > MAX_EMAIL_TOTAL) continue;
           seen.add(text);
           total += text.length;

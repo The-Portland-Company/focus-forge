@@ -172,7 +172,7 @@ test("transcript is the same rendering as the full-email modal, scrolls in a bou
   assert.match(REPORT_CSS, /\.ecard \.etx\{max-height:22rem;overflow:auto/);
   assert.match(REPORT_CSS, /\.ecard mark\{[^}]*scroll-margin-top/);
   // every opener of the done modal carries the transcript mark fragment
-  assert.match(html, /href="\?done=1&amp;proof=task-1\.0#dmk-task-1"[^>]*>What was done/);
+  assert.match(html, /href="#dmk-task-1"[^>]*>What was done/);
   assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0#dmk-task-1">See what was done<\/a>/);
   // the same body text appears in the ask modal and in the card
   const ask = /<div class="mbody">([\s\S]*?)<\/div><\/div><\/div>/.exec(html)![1];
@@ -182,7 +182,7 @@ test("transcript is the same rendering as the full-email modal, scrolls in a bou
 
 test("page weight: past the budget only the server-selected done modal carries the transcript", () => {
   const T2 = "22222222-2222-4222-8222-222222222222";
-  const big = Array.from({ length: 380 }, () => "  - filler line of text that makes the message long").join("\n");
+  const big = Array.from({ length: 380 }, (_, i) => `  - filler line ${i} of text that makes it long`).join("\n");
   const tasks = Array.from({ length: 30 }, (_, i) => ({
     name: `#${i + 1} Task ${i + 1}`, completed: true, goal_id: "g", parent_id: null, created_at: "2026-12-12T00:00:00Z", completed_at: "2026-12-13T00:00:00Z",
     description: `REQUEST #${i + 1} (D, 2026-12-12)\nClient wording: "Display opening hours on the front page"\nSTATUS: Done. 100%.\nProof video: ${VID}`,
@@ -194,6 +194,11 @@ test("page weight: past the budget only the server-selected done modal carries t
   const full = (h: string) => (h.match(/<div class="etx"/g) ?? []).length;
   assert.ok(full(none) >= 1 && full(none) < 30, `no query: ${full(none)} transcripts`);
   assert.ok(none.length < 3_500_000);
+  // regression: over budget, every in-page "#id" link (openers included) must resolve to an element id
+  const ids = new Set([...none.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  const dead = [...none.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]).filter((id) => !ids.has(id));
+  assert.deepEqual([...new Set(dead)], [], "dead :target links");
+  assert.ok((none.match(/href="#done-task-\d+"[^>]*>What was done/g) ?? []).length >= 1, "excerpt-card openers fall back to the modal id");
   // a selected modal always has its transcript, even past the budget, and the opener fragment still resolves
   const sel = strip(renderReportHtml(r, { done: "30", proof: { anchor: "task-30", index: 0 } }));
   assert.match(/<div class="modal is-open" id="done-task-30"[\s\S]*?<div class="right">/.exec(sel)![0], /<div class="etx"/);
@@ -261,8 +266,11 @@ test("server-rendered open modal: is-open class, close link back to the bare URL
   assert.match(ask, /<a class="lti" href="\?ask=1">Link to this item<\/a>/);
   // unknown number: nothing opens
   assert.doesNotMatch(strip(renderReportHtml(r, { ask: "99", done: null })), /is-open/);
-  // all in-page opener links use the shareable form
-  assert.match(closed, /href="\?ask=1#mk-task-1"[^>]*>What you asked/);
-  assert.match(closed, /href="\?done=1&amp;proof=task-1\.0#dmk-task-1"[^>]*>What was done/);
-  assert.doesNotMatch(closed, /href="#(?:ask|done)-/);
+  // in-page opener links are hash-only (instant :target, no navigation)
+  assert.match(closed, /href="#mk-task-1"[^>]*>What you asked/);
+  assert.match(closed, /href="#dmk-task-1"[^>]*>What was done/);
+  assert.doesNotMatch(closed, /href="\?(?:ask|done)=[^"]*"[^>]*aria-haspopup/);
+  // a modal not opened by the server closes with a hash only
+  assert.match(closed, /<a class="close" href="#task-1">Close<\/a>/);
+  assert.doesNotMatch(closed, /class="(?:close|backdrop)" href="\?#/);
 });

@@ -101,7 +101,7 @@ const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 test("closed by default: the two-pane modal exists but emits NO iframe until a video is selected", () => {
   const html = renderReportHtml(report(`${base}\nProof video: ${WATCH} | Cancel flow`));
-  assert.match(html, /<a href="\?done=1&amp;proof=task-1\.0" aria-haspopup="dialog">What was done<\/a> \(see proof\)/);
+  assert.match(html, /<a href="#done-task-1" aria-haspopup="dialog">What was done<\/a> \(see proof\)/);
   const m = /<div class="modal" id="done-task-1" role="dialog" aria-modal="true" aria-labelledby="done-task-1-t">([\s\S]*?)<\/div><\/div><\/div><\/div>/.exec(html);
   assert.ok(m, "done modal present");
   assert.match(m![0], /<div class="panes"><div class="left">/);
