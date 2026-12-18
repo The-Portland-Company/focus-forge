@@ -703,6 +703,8 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
   // "What was done" modals: one per request that has proof videos (small: the iframe src is a short URL).
   const doneModals: string[] = [];
   let transcriptBytes = 0;
+  // Requests whose done modal carries the FULL transcript card (the only one that has the dmk- mark id).
+  const fullDone = new Set<string>();
   for (const g of report.groups) {
     for (const t of g.tasks) {
       if (proofItems(t).length === 0) continue;
@@ -713,7 +715,10 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
       // server-selected modal (?done=n) carries it and the rest show the highlighted excerpt.
       let card = emailCard(t, e, href, true);
       if (!selected && transcriptBytes + card.length > MAX_DONE_TRANSCRIPT_BYTES) card = emailCard(t, e, href, false);
-      else transcriptBytes += card.length;
+      else {
+        transcriptBytes += card.length;
+        fullDone.add(t.anchor);
+      }
       doneModals.push(renderDoneModal(t, card, opts.proof ?? null, selected));
     }
   }
@@ -722,7 +727,7 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0, doneFrag: doneFrag(t) }))
+          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0, doneFrag: fullDone.has(t.anchor) ? doneFrag(t) : "" }))
           .join("")}</ul></section>`,
     )
     .join("");

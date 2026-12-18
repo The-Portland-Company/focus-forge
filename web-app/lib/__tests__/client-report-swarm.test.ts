@@ -194,6 +194,11 @@ test("page weight: past the budget only the server-selected done modal carries t
   const full = (h: string) => (h.match(/<div class="etx"/g) ?? []).length;
   assert.ok(full(none) >= 1 && full(none) < 30, `no query: ${full(none)} transcripts`);
   assert.ok(none.length < 3_500_000);
+  // regression: over budget, every in-page "#id" link (openers included) must resolve to an element id
+  const ids = new Set([...none.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  const dead = [...none.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]).filter((id) => !ids.has(id));
+  assert.deepEqual([...new Set(dead)], [], "dead :target links");
+  assert.ok((none.match(/href="#done-task-\d+"[^>]*>What was done/g) ?? []).length >= 1, "excerpt-card openers fall back to the modal id");
   // a selected modal always has its transcript, even past the budget, and the opener fragment still resolves
   const sel = strip(renderReportHtml(r, { done: "30", proof: { anchor: "task-30", index: 0 } }));
   assert.match(/<div class="modal is-open" id="done-task-30"[\s\S]*?<div class="right">/.exec(sel)![0], /<div class="etx"/);
