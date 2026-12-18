@@ -15,6 +15,8 @@ export const STATUS_LABEL: Record<ReportStatus, string> = {
 
 /** The ONLY task fields that ever reach the public page. No internal ids, emails, assignees. */
 export interface ReportTask {
+  /** The task's database id: the stable key for approvals. Never rendered as text. */
+  id: string;
   /** Stable in-page anchor id, e.g. "task-7". */
   anchor: string;
   title: string;
@@ -74,7 +76,19 @@ export interface EmailAttachmentInput {
   text?: string | null;
 }
 
+export type ApprovalSide = "tpc" | "client";
+export interface ApprovalEntry {
+  /** Who approved (name, else email). Empty on public links, which never show identities. */
+  by: string;
+  /** ISO timestamp. */
+  at: string;
+}
+/** Granted approvals only, keyed by task id. */
+export type ReportApprovals = Record<string, Partial<Record<ApprovalSide, ApprovalEntry>>>;
+
 export interface ClientReport {
+  /** Granted approvals by task id (absent = none). */
+  approvals?: ReportApprovals;
   projectName: string;
   generatedOn: string; // ISO date
   total: number;
@@ -90,6 +104,7 @@ export interface RawGoal {
   description?: string | null;
 }
 export interface RawTask {
+  id?: string | null;
   name: string | null;
   description: string | null;
   completed: boolean | null;
@@ -384,6 +399,7 @@ export function buildReport(input: {
     }
 
     const task: ReportTask = {
+      id: typeof t.id === "string" ? t.id : "",
       anchor,
       title: name,
       status,
@@ -647,7 +663,7 @@ export async function loadClientReport(
       .order("created_at", { ascending: true }),
     admin
       .from("tasks")
-      .select("name,description,completed,goal_id,parent_id,created_at,completed_at")
+      .select("id,name,description,completed,goal_id,parent_id,created_at,completed_at")
       .eq("project_id", projectId)
       .is("deleted_at", null)
       .order("todoist_order", { ascending: true }),
@@ -712,5 +728,33 @@ export async function loadClientReport(
     }));
   }
 
-  return buildReport({ projectName: project.name, goals, tasks, emailMessages, now, scrub: opts.scrub });
+  const report = buildReport({ projectName: project.name, goals, tasks, emailMessages, now, scrub: opts.scrub });
+  report.approvals = await loadApprovals(admin, projectId, !!opts.scrub);
+  return report;
+}
+
+/**
+ * Granted approvals for the project. Best effort: a failure here must never
+ * take the whole report down, so it degrades to "no approvals". Public links
+ * never reveal who approved.
+ */
+export async function loadApprovals(admin: Client, projectId: string, scrub: boolean): Promise<ReportApprovals> {
+  const out: ReportApprovals = {};
+  try {
+    const { data, error } = await admin
+      .from("report_task_approvals")
+      .select("task_id,side,approved,approved_by_name,approved_by_email,approved_at")
+      .eq("project_id", projectId)
+      .eq("approved", true);
+    if (error) throw new Error("approvals load failed");
+    for (const r of data ?? []) {
+      if ((r.side !== "tpc" && r.side !== "client") || typeof r.task_id !== "string" || !r.approved || !r.approved_at) continue;
+      const by = scrub ? "" : String(r.approved_by_name || r.approved_by_email || "");
+      (out[r.task_id] ??= {})[r.side as ApprovalSide] = { by, at: String(r.approved_at) };
+    }
+  } catch {
+    console.error("Client report approvals unavailable");
+    return {};
+  }
+  return out;
 }

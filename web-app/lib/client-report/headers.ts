@@ -18,7 +18,8 @@ export const REPORT_HEADERS: Record<string, string> = {
     `frame-src ${SSS_ORIGIN}`,
     "script-src 'none'",
     "base-uri 'none'",
-    "form-action 'none'",
+    // The approval buttons post back to this same origin; nowhere else may receive a form.
+    "form-action 'self'",
     "frame-ancestors 'none'",
   ].join("; "),
 };

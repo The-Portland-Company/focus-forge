@@ -41,10 +41,18 @@ test("unknown sub-paths under /report/ get the hardened 404, not a redirect or a
   }
 });
 
-test("no mutation under /report/: POST (including the retired unlock path) and other verbs get the hardened 404", async () => {
+test("POST on the exact report path reaches the route (approval toggle) without app-wide headers", async () => {
+  const res = await middleware(new NextRequest(`https://forge.test/report/${"a".repeat(43)}`, { method: "POST" }));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("location"), null);
+  assert.equal(res.headers.get("content-security-policy"), null);
+});
+
+test("only GET and the exact-path POST pass: other verbs, and any verb on deeper paths (incl. the retired unlock path), get the hardened 404", async () => {
   const token = "a".repeat(43);
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
     for (const p of [`/report/${token}`, `/report/${token}/unlock`]) {
+      if (method === "POST" && p === `/report/${token}`) continue;
       const res = await middleware(new NextRequest(`https://forge.test${p}`, { method }));
       assert.equal(res.status, 404, `${method} ${p}`);
       assert.equal(res.headers.get("cache-control"), "private, no-store");
