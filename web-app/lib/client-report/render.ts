@@ -823,7 +823,11 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<meta name="color-scheme" content="dark light">` +
-    `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">` +
+    // "same-origin" (not "no-referrer"): see headers.ts. "no-referrer" would make
+    // the approval form's same-origin POST send Origin: null, which sameOrigin()
+    // rejects. The cross-origin proof requests (img/iframe) still carry no referrer
+    // under "same-origin", and keep their explicit referrerpolicy="no-referrer".
+    `<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">` +
     `<title>${escapeHtml(`${report.projectName} - report`)}</title><style>${REPORT_CSS}</style></head>` +
     `<body><!--email_off--><main${needCol ? ' class="has-need"' : ""}><header><div class="brand">${LOGO_SVG}<span>Focus: Forge</span></div>` +
     `<h1>${escapeHtml(report.projectName)}</h1>` +
