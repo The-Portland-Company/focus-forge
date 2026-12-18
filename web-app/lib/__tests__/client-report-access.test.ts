@@ -226,11 +226,11 @@ test("GET handler: scrubbing applies only to public links (public scrubbed; memb
 test("modal: CSS-only :target dialog, anchors only, no script, closeable by link and backdrop, print-safe", () => {
   const html = renderReportHtml(reportWith(false));
   assert.doesNotMatch(html, /<script|onclick|javascript:/i);
-  assert.match(html, /<a href="\?ask=1" aria-haspopup="dialog">What you asked<\/a>/);
+  assert.match(html, /<a href="#ask-task-1" aria-haspopup="dialog">What you asked<\/a>/);
   const m = /<div class="modal" id="ask-task-1" role="dialog" aria-modal="true" aria-labelledby="ask-task-1-t">([\s\S]*?)<\/div><\/div><\/div>/.exec(html);
   assert.ok(m, "modal present");
-  assert.match(m![0], /<a class="backdrop" href="\?#task-1" tabindex="-1" aria-hidden="true"><\/a>/);
-  assert.match(m![0], /<a class="close" href="\?#task-1">Close<\/a>/);
+  assert.match(m![0], /<a class="backdrop" href="#task-1" tabindex="-1" aria-hidden="true"><\/a>/);
+  assert.match(m![0], /<a class="close" href="#task-1">Close<\/a>/);
   assert.match(m![0], /<h2 id="ask-task-1-t">Mail from ann@client\.com<\/h2>/);
   assert.match(m![0], /Ann &middot; 12 December 2026/);
   assert.match(m![0], /class="mbody"/);

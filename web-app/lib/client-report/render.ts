@@ -346,7 +346,7 @@ function markIdFor(task: ReportTask, prefix: "mk" | "dmk" = "mk"): (n: number) =
 
 function renderModal(task: ReportTask, email: ReportEmail, doneFrag: string | null, open: boolean): string {
   const id = modalId(task);
-  const back = closeHref(task);
+  const back = closeHref(task, open);
   const date = formatReportDate(email.date);
   const ranges = highlightsFor(task, email);
   const markId = markIdFor(task);
@@ -446,9 +446,13 @@ function doneHref(task: ReportTask, i?: number, frag = ""): string {
   return `?done=${n}${i === undefined ? "" : `&proof=${a}.${i}`}${frag}`;
 }
 
-/** Close returns to the bare report URL at the request. */
-function closeHref(task: ReportTask): string {
-  return `?#${anchorId(task.anchor)}`;
+/**
+ * Close returns to the request. A modal opened in place (CSS :target) closes with a
+ * hash-only link, so nothing is fetched. Only the server-opened modal (is-open from
+ * ?ask/?done) must navigate, to clear that query.
+ */
+export function closeHref(task: ReportTask, serverOpen = false): string {
+  return `${serverOpen ? "?" : ""}#${anchorId(task.anchor)}`;
 }
 
 function linkToThis(href: string | null): string {
@@ -568,7 +572,7 @@ function emailCard(task: ReportTask, email: ReportEmail | undefined, href: strin
 function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | null, open: boolean): string {
   const id = doneModalId(task);
   const a = anchorId(task.anchor);
-  const back = closeHref(task);
+  const back = closeHref(task, open);
   const items = proofItems(task);
   const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
   const chosen = sel && sel.anchor === a && sel.index < items.length ? sel.index : null;
@@ -618,7 +622,7 @@ function item(task: ReportTask, o: ItemOpts): string {
   // otherwise it jumps to the "Source emails" section at the bottom.
   const askedLabel = task.emailAnchor
     ? modal
-      ? `<a href="${escapeHtml(askHref(task, marked ? `#${markIdFor(task)(0)}` : ""))}" aria-haspopup="dialog">What you asked</a> (open email)`
+      ? `<a href="#${marked ? markIdFor(task)(0) : modalId(task)}" aria-haspopup="dialog">What you asked</a> (open email)`
       : `<a href="#${anchorId(task.emailAnchor)}">What you asked</a> (see email)`
     : "What you asked";
   const askedCell = task.clientWording
@@ -626,7 +630,7 @@ function item(task: ReportTask, o: ItemOpts): string {
     : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
   // With proof videos "What was done" opens the two-pane modal; without, it is a plain self link.
   const doneLabel = o.doneModal
-    ? `<a href="${escapeHtml(doneHref(task, 0, o.doneFrag))}" aria-haspopup="dialog">What was done</a> (see proof)`
+    ? `<a href="${o.doneFrag || `#${doneModalId(task)}`}" aria-haspopup="dialog">What was done</a> (see proof)`
     : `<a href="#${a}">What was done</a>`;
   const didCell = task.proof
     ? `<div class="cell"><span class="lab">${doneLabel}</span><div class="did">${text(task.proof)}</div></div>`
