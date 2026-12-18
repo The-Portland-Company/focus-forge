@@ -1,8 +1,8 @@
 import { createHash } from "crypto";
-import { formatShortDay } from "./dates";
+import { formatShortDay, formatLaDateTime } from "./dates";
 import { MAX_PROOF_ITEMS, type ProofExtra, type ProofSource, type ProofVideo } from "./proof";
 import { findHighlights, type HighlightRange } from "./highlight";
-import { STATUS_LABEL, type ClientReport, type ReportEmail, type ReportTask } from "./build";
+import { STATUS_LABEL, type ApprovalSide, type ClientReport, type ReportApprovals, type ReportEmail, type ReportTask } from "./build";
 
 /**
  * Server-only static HTML built as an escaped string (Next forbids
@@ -233,14 +233,26 @@ a.ecard:focus-visible{outline:2px solid #8ab4f8;outline-offset:2px}
 .panes .right{border-top:0;border-left:1px solid var(--border)}
 }
 footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground);font-size:.8rem}
+.appr{white-space:normal;display:grid;gap:.4rem;justify-items:start}
+.appr .ctl{position:relative;max-width:100%}
+.appr form{margin:0}
+.appr button,.appr .st{display:inline-block;max-width:100%;font:inherit;font-size:.78rem;line-height:1.3;text-align:left;overflow-wrap:anywhere;padding:.3rem .65rem;border-radius:99px;border:1px solid var(--border);background:var(--muted);color:var(--foreground)}
+.appr button{cursor:pointer}
+.appr button:hover{border-color:var(--accent)}
+.appr button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.appr button[aria-pressed="true"],.appr .st.on{background:var(--done);border-color:var(--done-edge);color:var(--done-edge)}
+.appr .st{color:var(--muted-foreground)}
+.appr .st.on{color:var(--done-edge)}
+.appr .tip{position:absolute;left:0;bottom:calc(100% + .4rem);z-index:5;width:max-content;max-width:min(18rem,80vw);padding:.4rem .6rem;border-radius:var(--radius);background:var(--background);color:var(--foreground);border:1px solid var(--border);font-size:.78rem;line-height:1.35;overflow-wrap:anywhere;box-shadow:0 4px 14px rgba(0,0,0,.45);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .12s}
+.appr .ctl:hover .tip,.appr .ctl:focus-within .tip{visibility:visible;opacity:1}
 @media (max-width:40rem){
 .modal{padding:.5rem}
 .modal .sheet{max-height:calc(100dvh - 1rem)}
 }
 @media (min-width:64rem){
 .has-need .spacer{display:block}
-.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) 11.5rem;align-items:start;gap:1rem}
-.has-need .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr)}
+.task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) 11.5rem 10.5rem;align-items:start;gap:1rem}
+.has-need .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr) 10.5rem}
 .task>.cell.pillcell{padding-top:.1rem}
 }
 @media print{
@@ -610,6 +622,47 @@ interface ItemOpts {
   doneModal: boolean;
   /** Fragment of this request's mark inside the done-modal transcript ("" when none). */
   doneFrag: string;
+  /** Approval toggles: interactive only with a token + CSRF value; otherwise read-only status. */
+  appr: ApprCtx;
+}
+
+interface ApprCtx {
+  token: string | null;
+  csrf: string | null;
+  approvals: ReportApprovals;
+  clientName: string;
+}
+
+const SIDES: ApprovalSide[] = ["tpc", "client"];
+
+function approvalCell(task: ReportTask, ctx: ApprCtx): string {
+  const a = anchorId(task.anchor);
+  const interactive = !!(ctx.token && ctx.csrf && task.id);
+  const granted = ctx.approvals[task.id] ?? {};
+  const controls = SIDES.map((side) => {
+    const who = side === "tpc" ? "TPC" : ctx.clientName;
+    const entry = granted[side];
+    const tipId = `tip-${a}-${side}`;
+    const when = entry ? formatLaDateTime(entry.at) : "";
+    const tipText = entry
+      ? `Approved${entry.by ? ` by ${escapeHtml(entry.by)}` : ""}${when ? ` &middot; ${escapeHtml(when)}` : ""}`
+      : "";
+    const tip = entry ? `<span class="tip" role="tooltip" id="${tipId}">${tipText}</span>` : "";
+    if (!interactive) {
+      // Public / signed-out: a read-only status, never a control.
+      const label = entry ? `&#10003; Approved by ${escapeHtml(who)}` : `Not approved by ${escapeHtml(who)}`;
+      return `<div class="ctl"><span class="st${entry ? " on" : ""}"${entry ? ` tabindex="0" aria-describedby="${tipId}"` : ""}>${label}</span>${tip}</div>`;
+    }
+    const label = entry ? `&#10003; Approved by ${escapeHtml(who)}` : `Approve (${escapeHtml(who)})`;
+    return (
+      `<div class="ctl"><form method="post" action="/report/${escapeHtml(ctx.token!)}">` +
+      `<input type="hidden" name="op" value="approve"><input type="hidden" name="task" value="${escapeHtml(task.id)}">` +
+      `<input type="hidden" name="side" value="${side}"><input type="hidden" name="value" value="${entry ? "0" : "1"}">` +
+      `<input type="hidden" name="a" value="${escapeHtml(a)}"><input type="hidden" name="csrf" value="${escapeHtml(ctx.csrf!)}">` +
+      `<button type="submit" aria-pressed="${entry ? "true" : "false"}"${entry ? ` aria-describedby="${tipId}"` : ""}>${label}</button></form>${tip}</div>`
+    );
+  }).join("");
+  return `<div class="cell appr"><span class="lab">Approvals</span>${controls}</div>`;
 }
 
 function item(task: ReportTask, o: ItemOpts): string {
@@ -653,11 +706,25 @@ function item(task: ReportTask, o: ItemOpts): string {
     `<div class="cell"><h3><a href="#${a}">${num ? `<span class="num">${escapeHtml(num)}</span> ` : ""}${escapeHtml(rest)}</a></h3></div>` +
     `<div class="cell pillcell">${statusPill(task)}` +
     `${showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : ""}</div>` +
-    `${askedCell}${didCell}${datesCell}${blkCell}</li>`
+    `${askedCell}${didCell}${datesCell}${blkCell}${approvalCell(task, o.appr)}</li>`
   );
 }
 
-export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSelection | null; ask?: string | null; done?: string | null } = {}): string {
+export interface RenderOpts {
+  proof?: ProofSelection | null;
+  ask?: string | null;
+  done?: string | null;
+  /** Enables the approval toggles: the report's raw URL token and the viewer-bound CSRF value. Absent = read-only. */
+  approve?: { token: string; csrf: string } | null;
+}
+
+export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): string {
+  const appr: ApprCtx = {
+    token: opts.approve?.token ?? null,
+    csrf: opts.approve?.csrf ?? null,
+    approvals: report.approvals ?? {},
+    clientName: report.projectName,
+  };
   const generated = formatShortDay(report.generatedOn);
   const ask =
     report.needsAnswer.length > 0
@@ -727,7 +794,7 @@ export function renderReportHtml(report: ClientReport, opts: { proof?: ProofSele
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0, doneFrag: fullDone.has(t.anchor) ? doneFrag(t) : "" }))
+          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0, doneFrag: fullDone.has(t.anchor) ? doneFrag(t) : "", appr }))
           .join("")}</ul></section>`,
     )
     .join("");

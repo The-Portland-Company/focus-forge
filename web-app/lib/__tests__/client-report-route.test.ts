@@ -8,15 +8,16 @@ import { REPORT_HEADERS } from "../client-report/headers";
 import type { ClientReport } from "../client-report/build";
 import * as reportRoute from "../../app/report/[token]/route";
 
-const ALLOWED_EXPORTS = new Set(["GET", "dynamic"]);
+const ALLOWED_EXPORTS = new Set(["GET", "POST", "dynamic"]);
 
 test("the report route exports no mutating handlers", () => {
   const names = Object.keys(reportRoute);
   for (const n of names) assert.ok(ALLOWED_EXPORTS.has(n), `unexpected export ${n}`);
-  for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
+  for (const m of ["PUT", "PATCH", "DELETE"]) {
     assert.equal((reportRoute as Record<string, unknown>)[m], undefined, m);
   }
   assert.equal(typeof reportRoute.GET, "function");
+  assert.equal(typeof reportRoute.POST, "function");
 });
 
 test("only route.ts exists under app/report and it has no write verbs in source", () => {
@@ -31,10 +32,11 @@ test("only route.ts exists under app/report and it has no write verbs in source"
   };
   walk(dir);
   assert.deepEqual(files.map((f) => path.relative(dir, f)).sort(), [path.join("[token]", "route.ts")]);
-  // GET report route: no write verbs. There is no mutation under /report.
+  // Only GET and the approval POST: no PUT/PATCH/DELETE.
   const get = fs.readFileSync(path.join(dir, "[token]", "route.ts"), "utf8");
-  assert.doesNotMatch(get, /export\s+(async\s+)?(function|const)\s+(POST|PUT|PATCH|DELETE)\b/);
+  assert.doesNotMatch(get, /export\s+(async\s+)?(function|const)\s+(PUT|PATCH|DELETE)\b/);
   assert.match(get, /export\s+async\s+function\s+GET\b/);
+  assert.match(get, /export\s+async\s+function\s+POST\b/);
   assert.doesNotMatch(get, /dangerouslySetInnerHTML|"use client"/);
 });
 
@@ -77,6 +79,7 @@ const REPORT: ClientReport = {
       goalName: "Goal <b>x</b>",
       tasks: [
         {
+          id: "11111111-1111-4111-8111-111111111111",
           anchor: "task-1",
           emailAnchor: "email-abcd1234",
           title: "<img src=x onerror=alert(1)>",
@@ -89,6 +92,7 @@ const REPORT: ClientReport = {
           videos: [], extras: [],
         },
         {
+          id: "22222222-2222-4222-8222-222222222222",
           anchor: "task-2",
           emailAnchor: null,
           title: "Blocked",
@@ -246,16 +250,16 @@ test("dates column: three dates in short format, dash when missing, request date
   assert.doesNotMatch(html, /What you asked[^<]*12 December/);
 });
 
-test("grid class selection: six columns only when some request has a blocker, else five with no reserved cell", () => {
+test("grid class selection: seven columns (incl. approvals) only when some request has a blocker, else six with no reserved cell", () => {
   const withBlocker = { ...REPORT, needsAnswer: [REPORT.groups[0].tasks.find((t) => t.blocker)!] };
   const html = renderReportHtml(withBlocker);
   assert.match(html, /<main class="has-need">/);
   const rows = html.match(/<li class="task[^"]*"[\s\S]*?<\/li>/g) ?? [];
   assert.equal(rows.length, 2);
-  for (const r of rows) assert.equal((r.match(/<div class="cell/g) ?? []).length, 6, "six cells per row");
+  for (const r of rows) assert.equal((r.match(/<div class="cell/g) ?? []).length, 7, "seven cells per row");
   assert.match(rows[0], /class="cell spacer" aria-hidden="true"/);
   assert.match(rows[1], /Needs your answer/);
-  assert.match(REPORT_CSS, /\.has-need \.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.4fr\) minmax\(0,1\.4fr\) 11\.5rem minmax\(0,1fr\)\}/);
+  assert.match(REPORT_CSS, /\.has-need \.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.4fr\) minmax\(0,1\.4fr\) 11\.5rem minmax\(0,1fr\) 10\.5rem\}/);
 
   const noBlockers = {
     ...REPORT, needsAnswer: [],
@@ -263,8 +267,8 @@ test("grid class selection: six columns only when some request has a blocker, el
   };
   const plain = renderReportHtml(noBlockers);
   assert.doesNotMatch(plain.replace(/<style>[\s\S]*?<\/style>/, ""), /has-need|class="cell spacer"|Needs your answer/);
-  for (const r of plain.match(/<li class="task[^"]*"[\s\S]*?<\/li>/g) ?? []) assert.equal((r.match(/<div class="cell/g) ?? []).length, 5, "five cells per row");
-  assert.match(REPORT_CSS, /\.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.5fr\) minmax\(0,1\.5fr\) 11\.5rem;/);
+  for (const r of plain.match(/<li class="task[^"]*"[\s\S]*?<\/li>/g) ?? []) assert.equal((r.match(/<div class="cell/g) ?? []).length, 6, "six cells per row");
+  assert.match(REPORT_CSS, /\.task\{grid-template-columns:minmax\(12rem,1\.1fr\) 9\.5rem minmax\(0,1\.5fr\) minmax\(0,1\.5fr\) 11\.5rem 10\.5rem;/);
 });
 
 test("source-email back-links are a wrapping flex list with separators, never one nowrap run", () => {

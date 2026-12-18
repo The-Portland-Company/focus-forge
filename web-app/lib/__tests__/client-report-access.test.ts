@@ -306,13 +306,13 @@ test("migrations: the original access migration is unchanged in intent; a new on
   assert.doesNotMatch(sql, /create policy|disable row level security/i);
 });
 
-test("no POST under /report: middleware lets only GET on the exact report path through; no unlock route exists", () => {
+test("middleware lets only GET and POST on the exact report path through; no unlock route exists", () => {
   const t = "A".repeat(43);
   assert.equal(REPORT_PATH_RE.test(`/report/${t}`), true);
   assert.equal(REPORT_PATH_RE.test(`/report/${t}/unlock`), false);
   const mw = fs.readFileSync(path.join(process.cwd(), "middleware.ts"), "utf8");
-  assert.match(mw, /REPORT_PATH_RE\.test\(pathname\) && request\.method === "GET"/);
-  assert.doesNotMatch(mw, /UNLOCK|unlock|"POST"/);
+  assert.match(mw, /REPORT_PATH_RE\.test\(pathname\) && \(request\.method === "GET" \|\| request\.method === "POST"\)/);
+  assert.doesNotMatch(mw, /UNLOCK|unlock/);
   assert.equal(fs.existsSync(path.join(process.cwd(), "app", "report", "[token]", "unlock")), false);
 });
 

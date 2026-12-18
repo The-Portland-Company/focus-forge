@@ -222,7 +222,7 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // Public Client Report (/report/<token>, GET only). Gated by an unguessable
+  // Public Client Report (/report/<token>, GET and the approval POST only). Gated by an unguessable
   // token hashed + looked up inside the route; the route sets its own strict
   // headers (CSP with frame-ancestors 'none', no-store, noindex), so the
   // app-wide applySecurityHeaders() is deliberately NOT applied here: it would
@@ -232,8 +232,9 @@ export async function middleware(request: NextRequest) {
   // /report/... path gets the same hardened 404 as an invalid token, never a
   // login redirect and never the app-wide headers.
   if (pathname.startsWith("/report/")) {
-    // GET only: there is no mutation under /report.
-    if (REPORT_PATH_RE.test(pathname) && request.method === "GET") return NextResponse.next();
+    // GET renders the report; POST records an approval (the route checks origin,
+    // access, identity and a CSRF token). No other verb and no deeper path.
+    if (REPORT_PATH_RE.test(pathname) && (request.method === "GET" || request.method === "POST")) return NextResponse.next();
     return notFoundResponse() as NextResponse;
   }
 
