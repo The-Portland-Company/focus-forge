@@ -48,7 +48,10 @@ test("render source never uses dangerouslySetInnerHTML", () => {
 test("required response headers", () => {
   assert.equal(REPORT_HEADERS["X-Robots-Tag"], "noindex, nofollow");
   assert.equal(REPORT_HEADERS["Cache-Control"], "private, no-store");
-  assert.equal(REPORT_HEADERS["Referrer-Policy"], "no-referrer");
+  // Must be "same-origin", not "no-referrer": "no-referrer" sends Origin: null on
+  // the approval form's same-origin POST, which sameOrigin() rejects (the toggle
+  // then silently fails). The token still never leaves the origin.
+  assert.equal(REPORT_HEADERS["Referrer-Policy"], "same-origin");
   const csp = REPORT_HEADERS["Content-Security-Policy"];
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /frame-ancestors 'none'/);
@@ -109,6 +112,16 @@ const REPORT: ClientReport = {
   ],
 };
 REPORT.needsAnswer = [REPORT.groups[0].tasks[1]];
+
+test("document referrer meta is same-origin (matches the header; not no-referrer)", () => {
+  // The <meta name="referrer"> governs the document, so if it were "no-referrer"
+  // it would override the same-origin header and send Origin: null on the approval
+  // POST, breaking the toggle. It must stay in step with REPORT_HEADERS.
+  const html = renderReportHtml(REPORT);
+  assert.match(html, /<meta name="referrer" content="same-origin">/);
+  assert.doesNotMatch(html, /<meta name="referrer" content="no-referrer">/);
+  assert.equal(REPORT_HEADERS["Referrer-Policy"], "same-origin");
+});
 
 test("all task text is escaped and only https links are rendered, with safe rel", () => {
   const html = renderReportHtml(REPORT);
