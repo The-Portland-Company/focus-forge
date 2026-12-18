@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile } from "@/lib/supabase/hooks";
+import { startVisibilityPoller } from "@/lib/visibility-poller";
 import {
   clearDockBadge,
   DOCK_BADGE_PROMPT_STORAGE_KEY,
@@ -13,7 +14,10 @@ import {
   shouldSyncDockBadge,
 } from "@/lib/dock-badge";
 
-const POLL_INTERVAL_MS = 30 * 1000;
+// The badge is meant to stay current while the app is in the background, so a
+// hidden window keeps polling, just more slowly (it used to poll at 30s always).
+const POLL_INTERVAL_MS = 60 * 1000;
+const POLL_INTERVAL_HIDDEN_MS = 3 * 60 * 1000;
 
 async function fetchAndPublishBadge() {
   // Stand down while the email inbox view is mounted — it publishes the same
@@ -71,20 +75,22 @@ export function DockBadgeSync() {
 
     void fetchAndPublishBadge();
 
-    const interval = window.setInterval(fetchAndPublishBadge, POLL_INTERVAL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void fetchAndPublishBadge();
-    };
+    // catchUpAfterMs keeps the old "refresh when the tab comes back" behavior
+    // for any absence longer than 15s without firing on a quick tab switch.
+    const stopPoller = startVisibilityPoller({
+      run: fetchAndPublishBadge,
+      visibleMs: POLL_INTERVAL_MS,
+      hiddenMs: POLL_INTERVAL_HIDDEN_MS,
+      catchUpAfterMs: 15 * 1000,
+    });
     window.addEventListener("focusforge:data-changed", fetchAndPublishBadge);
-    document.addEventListener("visibilitychange", onVisible);
 
     return () => {
-      window.clearInterval(interval);
+      stopPoller();
       window.removeEventListener(
         "focusforge:data-changed",
         fetchAndPublishBadge,
       );
-      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [badgeEnabled]);
 

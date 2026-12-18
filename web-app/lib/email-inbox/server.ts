@@ -118,6 +118,10 @@ import {
 import { MailboxWatchManager } from "@/lib/email-inbox/mailbox-watch";
 import { MAILBOX_PROVIDER_PRESETS } from "@/lib/email-inbox/provider-presets";
 import { partitionThreadsByUnseen } from "@/lib/email-inbox/partition-unseen-threads";
+import {
+  PROVIDER_DRAFT_COMPARED_COLUMNS,
+  providerDraftChanged,
+} from "@/lib/email-inbox/provider-draft-diff";
 import { matchInboxTab } from "@/lib/email-inbox/inbox-tabs";
 import {
   hasApnsConfiguration,
@@ -1197,13 +1201,13 @@ async function syncMailboxProviderDrafts(mailbox: any) {
   // so an upsert would error and the whole draft sync would be lost.
   const { data: existing } = await admin
     .from("email_outbound_drafts")
-    .select("id,provider_message_id")
+    .select(`id,provider_message_id,${PROVIDER_DRAFT_COMPARED_COLUMNS.join(",")}`)
     .eq("mailbox_id", mailbox.id)
     .not("provider_message_id", "is", null);
-  const existingByProviderId = new Map<string, string>();
-  for (const row of existing || []) {
+  const existingByProviderId = new Map<string, any>();
+  for (const row of (existing || []) as any[]) {
     if (row.provider_message_id) {
-      existingByProviderId.set(row.provider_message_id, row.id);
+      existingByProviderId.set(row.provider_message_id, row);
     }
   }
 
@@ -1226,12 +1230,16 @@ async function syncMailboxProviderDrafts(mailbox: any) {
       updated_at: new Date().toISOString(),
     };
 
-    const existingId = existingByProviderId.get(draft.providerMessageId);
-    if (existingId) {
-      await admin
-        .from("email_outbound_drafts")
-        .update(fields)
-        .eq("id", existingId);
+    const existingRow = existingByProviderId.get(draft.providerMessageId);
+    if (existingRow) {
+      // Skip the write when the provider copy is identical to ours: this runs
+      // on every mailbox sync and used to rewrite every draft each time.
+      if (providerDraftChanged(existingRow, fields)) {
+        await admin
+          .from("email_outbound_drafts")
+          .update(fields)
+          .eq("id", existingRow.id);
+      }
     } else {
       await admin.from("email_outbound_drafts").insert({
         mailbox_id: mailbox.id,
@@ -2041,6 +2049,10 @@ async function syncMailboxThreadReadStates(params: {
         .from("email_threads")
         .update({ is_unread: true })
         .eq("mailbox_id", params.mailboxId)
+        // Only touch rows that actually change: an unconditional UPDATE here
+        // rewrote every thread (and fired a realtime event for each) on every
+        // sync even when nothing differed. Same end state, far fewer writes.
+        .eq("is_unread", false)
         .in("status", READ_STATE_RECONCILED_STATUSES)
         .in("id", ids),
     );
@@ -2051,6 +2063,7 @@ async function syncMailboxThreadReadStates(params: {
         .from("email_threads")
         .update({ is_unread: false })
         .eq("mailbox_id", params.mailboxId)
+        .eq("is_unread", true)
         .in("status", READ_STATE_RECONCILED_STATUSES)
         .in("id", ids),
     );
