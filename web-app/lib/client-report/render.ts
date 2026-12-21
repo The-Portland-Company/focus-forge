@@ -119,7 +119,7 @@ export const REPORT_CSS = `
 html[data-theme=dark]{${DARK_TOKENS}}
 html[data-theme=light]{${LIGHT_TOKENS}}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
 main{width:100%;min-width:0;overflow-wrap:anywhere;padding:1.5rem clamp(1rem,3vw,2.5rem) 1rem}
 a{color:var(--accent);text-underline-offset:2px}
@@ -294,6 +294,22 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 @keyframes appr-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.appr .spin{animation:none;border-right-color:currentColor;border-style:dotted}}
 .appr .st.on{color:var(--done-edge)}
+.mappr{display:flex;flex:none;gap:.4rem;align-items:center}
+.mappr .ctl{position:relative}
+.mappr form{margin:0}
+.mappr button,.mappr .st{display:inline-flex;align-items:center;justify-content:center;position:relative;width:2rem;height:2rem;padding:0;border-radius:var(--radius);border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground)}
+.mappr button{cursor:pointer;font:inherit}
+.mappr button:hover{border-color:var(--accent)}
+.mappr button:focus-visible,.mappr .st:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mappr button[aria-pressed="true"],.mappr .st.on{background:var(--done);border-color:var(--done-edge);color:var(--done-edge)}
+.mappr svg{width:1.1rem;height:1.1rem}
+.mappr [aria-pressed="true"] svg,.mappr .st.on svg{fill:currentColor;fill-opacity:.2}
+.mappr .spin{display:none;position:absolute;inset:0;margin:auto;width:.9rem;height:.9rem;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:appr-spin .7s linear infinite}
+.mappr button:active .spin,.mappr button:focus:not(:focus-visible) .spin{display:block}
+.mappr button:active .ic,.mappr button:focus:not(:focus-visible) .ic{visibility:hidden}
+@media (prefers-reduced-motion:reduce){.mappr .spin{animation:none;border-right-color:currentColor;border-style:dotted}}
+.mappr .tip{position:absolute;right:0;top:calc(100% + .4rem);z-index:5;width:max-content;max-width:min(16rem,70vw);padding:.4rem .6rem;border-radius:var(--radius);background:var(--background);color:var(--foreground);border:1px solid var(--border);font-size:.78rem;line-height:1.35;overflow-wrap:anywhere;box-shadow:0 4px 14px var(--sh-tip);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .12s}
+.mappr .ctl:hover .tip,.mappr .ctl:focus-within .tip{visibility:visible;opacity:1}
 .appr .tip{position:absolute;left:0;bottom:calc(100% + .4rem);z-index:5;width:max-content;max-width:min(18rem,80vw);padding:.4rem .6rem;border-radius:var(--radius);background:var(--background);color:var(--foreground);border:1px solid var(--border);font-size:.78rem;line-height:1.35;overflow-wrap:anywhere;box-shadow:0 4px 14px var(--sh-tip);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .12s}
 .appr .ctl:hover .tip,.appr .ctl:focus-within .tip{visibility:visible;opacity:1}
 @media (max-width:40rem){
@@ -687,7 +703,7 @@ function emailCard(task: ReportTask, email: ReportEmail | undefined, href: strin
  * (default: first) item of each request is emitted as an iframe or image,
  * never the others, so a request with many proofs starts one load, not many.
  */
-function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | null, open: boolean): string {
+function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | null, open: boolean, appr: ApprCtx): string {
   const id = doneModalId(task);
   const a = anchorId(task.anchor);
   const back = closeHref(task);
@@ -716,7 +732,7 @@ function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | n
     (task.proof ? `<div class="did">${text(task.proof)}</div>` : "") +
     statusLine +
     datesRow(task) +
-    `</div><a class="close x" href="${back}" aria-label="Close" title="Close">${CLOSE_ICON}</a></div>` +
+    `</div>${modalApprovals(task, appr)}<a class="close x" href="${back}" aria-label="Close" title="Close">${CLOSE_ICON}</a></div>` +
     `<div class="panes"><div class="left">${card}</div>` +
     `<div class="right">${chooser}${player}</div>` +
     `</div></div></div>`
@@ -774,6 +790,45 @@ function approvalCell(task: ReportTask, ctx: ApprCtx): string {
     );
   }).join("");
   return `<div class="cell appr"><span class="lab">Approvals</span>${controls}</div>`;
+}
+
+const TPC_ICON =
+  `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>`;
+const CLIENT_ICON =
+  `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>`;
+
+/**
+ * Icon-only approval toggles for the "What was done" modal header (left of the X).
+ * Same form, same CSRF value and same handler as the in-row control; the status text
+ * lives in a CSS-only tooltip. The hidden `a` return anchor is the modal itself, so
+ * the redirect reopens the modal in place instead of closing it.
+ */
+function modalApprovals(task: ReportTask, ctx: ApprCtx): string {
+  const interactive = !!(ctx.token && ctx.csrf && task.id);
+  const granted = ctx.approvals[task.id] ?? {};
+  const a = anchorId(task.anchor);
+  const back = doneModalId(task);
+  const toggles = SIDES.map((side) => {
+    const who = side === "tpc" ? "TPC" : ctx.clientName;
+    const entry = granted[side];
+    const icon = side === "tpc" ? TPC_ICON : CLIENT_ICON;
+    const tipId = `mtip-${a}-${side}`;
+    const when = entry ? formatLaDateTime(entry.at) : "";
+    const state = entry ? `Approved by ${escapeHtml(who)}` : interactive ? `Approve (${escapeHtml(who)})` : `Not approved by ${escapeHtml(who)}`;
+    const detail = entry ? `${entry.by ? ` &middot; ${escapeHtml(entry.by)}` : ""}${when ? ` &middot; ${escapeHtml(when)}` : ""}` : "";
+    const tip = `<span class="tip" role="tooltip" id="${tipId}">${state}${detail}</span>`;
+    if (!interactive) {
+      return `<div class="ctl"><span class="st${entry ? " on" : ""}" tabindex="0" role="img" aria-label="${state}" aria-describedby="${tipId}">${icon}</span>${tip}</div>`;
+    }
+    return (
+      `<div class="ctl"><form method="post" action="/report/${escapeHtml(ctx.token!)}">` +
+      `<input type="hidden" name="op" value="approve"><input type="hidden" name="task" value="${escapeHtml(task.id)}">` +
+      `<input type="hidden" name="side" value="${side}"><input type="hidden" name="value" value="${entry ? "0" : "1"}">` +
+      `<input type="hidden" name="a" value="${escapeHtml(back)}"><input type="hidden" name="csrf" value="${escapeHtml(ctx.csrf!)}">` +
+      `<button type="submit" aria-pressed="${entry ? "true" : "false"}" aria-label="${state}" aria-describedby="${tipId}">${icon}<span class="spin" aria-hidden="true"></span></button></form>${tip}</div>`
+    );
+  }).join("");
+  return `<div class="mappr">${toggles}</div>`;
 }
 
 function item(task: ReportTask, o: ItemOpts): string {
@@ -899,7 +954,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
         transcriptBytes += card.length;
         fullDone.add(t.anchor);
       }
-      doneModals.push(renderDoneModal(t, card, opts.proof ?? null, selected));
+      doneModals.push(renderDoneModal(t, card, opts.proof ?? null, selected, appr));
     }
   }
   const usesSwarm = report.groups.some((g) => g.tasks.some((t) => proofItems(t).some((it) => itemSource(it) === "agent-swarm")));

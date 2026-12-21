@@ -6,7 +6,7 @@ import { generateReportToken, hashReportToken } from "../client-report/token";
 import type { ReportViewer } from "../client-report/access";
 import { mintApprovalCsrf, sameOrigin } from "../client-report/csrf";
 import { buildReport, loadClientReport, type ClientReport } from "../client-report/build";
-import { renderReportHtml } from "../client-report/render";
+import { renderReportHtml, REPORT_CSS } from "../client-report/render";
 import { REPORT_HEADERS } from "../client-report/headers";
 import { formatLaDateTime } from "../client-report/dates";
 
@@ -373,4 +373,69 @@ test("load: an approvals failure degrades to no approvals, not a failed report",
   const r = await loadClientReport(w.db, P, { createdBy: null, canReadThread: async () => false, now: NOW });
   assert.deepEqual(r!.approvals, {});
   assert.equal(r!.groups[0].tasks.length, 1);
+});
+
+// ---- "What was done" modal toggles ------------------------------------------
+
+function proofReport(over: Partial<ClientReport> = {}): ClientReport {
+  const r = report(over);
+  r.groups[0].tasks[0].videos = [{
+    key: "u/abc/abcd1234.mp4", embedUrl: "https://snap.example/embed/abcd1234", watchUrl: "https://snap.example/w/abcd1234",
+    caption: "Cancel flow", source: null, steps: [],
+  }];
+  return r;
+}
+function doneModal(html: string): string {
+  const m = /<div class="modal[^"]*" id="done-task-1"[\s\S]*?<div class="panes">/.exec(html);
+  assert.ok(m, "done modal present");
+  return m![0];
+}
+
+test("modal: two icon-only toggles sit in the header immediately before the X, same form + CSRF, return to the modal", () => {
+  const html = renderReportHtml(proofReport(), { approve: OPEN });
+  const head = doneModal(html);
+  const grp = /<div class="mappr">([\s\S]*?)<\/div><a class="close x"/.exec(head);
+  assert.ok(grp, "toggle group directly precedes the close link");
+  assert.equal((grp![1].match(/<form method="post" action="\/report\/A{43}">/g) ?? []).length, 2);
+  assert.match(grp![1], /name="op" value="approve"/);
+  assert.match(grp![1], /name="side" value="tpc"/);
+  assert.match(grp![1], /name="side" value="client"/);
+  assert.match(grp![1], new RegExp(`name="task" value="${T1}"`));
+  assert.match(grp![1], /name="a" value="done-task-1"/);
+  assert.match(grp![1], new RegExp(`name="csrf" value="${"c".repeat(64)}"`));
+  assert.match(grp![1], /aria-pressed="false" aria-label="Approve \(TPC\)"/);
+  assert.match(grp![1], /<span class="tip" role="tooltip" id="mtip-task-1-tpc">Approve \(TPC\)<\/span>/);
+  // icon only: no visible label text outside the tooltip
+  assert.doesNotMatch(grp![1].replace(/<span class="tip"[\s\S]*?<\/span>/g, ""), />[A-Za-z]/);
+  assert.doesNotMatch(html, /<script|\sstyle="|\son[a-z]+=/i);
+  // the in-row control still exists in addition
+  assert.match(html, /<div class="cell appr">/);
+});
+
+test("modal: approved state is pressed, toggles off, and the tooltip carries who/when (escaped)", () => {
+  const html = renderReportHtml(
+    proofReport({ approvals: { [T1]: { client: { by: "R <b>", at: "2026-12-17T20:42:00Z" } } } }),
+    { approve: OPEN },
+  );
+  const head = doneModal(html);
+  assert.match(head, /name="side" value="client"><input type="hidden" name="value" value="0"/);
+  assert.match(head, /aria-pressed="true" aria-label="Approved by VarCentral"/);
+  assert.match(head, /id="mtip-task-1-client">Approved by VarCentral &middot; R &lt;b&gt; &middot; 17 Dec 2026, 12:42 PM PST</);
+  assert.doesNotMatch(head, /<b>/);
+});
+
+test("modal: read-only viewers get status icons with tooltips, never forms", () => {
+  const head = doneModal(renderReportHtml(proofReport()));
+  assert.doesNotMatch(head, /<form|<button|<input/);
+  assert.match(head, /class="st"[^>]*aria-label="Not approved by TPC"/);
+});
+
+test("scroll jump: the page no longer smooth-scrolls (a fragment redirect would animate down from the top)", () => {
+  assert.doesNotMatch(REPORT_CSS, /scroll-behavior\s*:\s*smooth/);
+});
+
+test("approve from the modal: redirect returns to the modal fragment, an in-row approve returns to the task", async () => {
+  const w = world();
+  const r = await handleReportApprove(post(w.token, good({ a: "done-task-1" })), w.token, rdeps(w.db));
+  assert.equal(r.headers.get("location"), `/report/${w.token}#done-task-1`);
 });
