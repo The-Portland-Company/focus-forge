@@ -9,6 +9,7 @@ import {
 import { Hourglass, Pencil, Play, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import { useUserProfile } from "@/lib/supabase/hooks";
 import {
   Dialog,
@@ -332,6 +333,7 @@ export function EstimatesView() {
                           />
                         )}
                         <TaskSourceIcon source={t.source} sourceUrl={t.sourceUrl} />
+<UnauthenticatedBadge task={t} />
                         {t.name}
                       </span>
                     </td>

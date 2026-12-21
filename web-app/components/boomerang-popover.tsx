@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Send, Clock, CheckSquare, Loader2 } from "lucide-react";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 
 type LinkedTask = { id: string; name: string; source?: string | null; sourceUrl?: string | null };
 
@@ -203,6 +204,7 @@ export function BoomerangPopover({
                   >
                     <CheckSquare className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                     <TaskSourceIcon source={t.source} sourceUrl={t.sourceUrl} />
+<UnauthenticatedBadge task={t} />
                     <span className="truncate">{t.name}</span>
                   </button>
                 ))}

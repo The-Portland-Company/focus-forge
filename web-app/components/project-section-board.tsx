@@ -29,6 +29,7 @@ import { getBlockedTaskIds } from "@/lib/dependency-utils";
 import { richTextToPlainText } from "@/lib/rich-text";
 import { UserAvatar } from "@/components/user-avatar";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 
 type TaskWithSnakeCase = Task & {
@@ -294,6 +295,7 @@ function BoardTaskCard({
               />
             )}
             <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
             <span className="min-w-0 flex-1">{task.name}</span>
           </div>
           {description ? (

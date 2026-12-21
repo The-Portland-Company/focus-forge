@@ -2,6 +2,13 @@ import { createClient } from "@/lib/supabase/server";
 import { Database, DatabaseAdapter } from "./types";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { normalizeTaskContentFields } from "@/lib/devnotes-meta";
+import {
+  clearUnauthenticatedFlag,
+  completionBlocked,
+  reconcileMetaOnUpdate,
+  stampUnauthenticated,
+  UnauthenticatedCompletionBlockedError,
+} from "@/lib/devnotes-unauth";
 import { writeAuditLog as writeAuditLogEntry } from "@/lib/audit/log";
 import type { AuditLogEntry } from "@/lib/audit/log";
 import {
@@ -1321,7 +1328,12 @@ export class SupabaseAdapter implements DatabaseAdapter {
     };
   }
 
-  async createTask(task: any) {
+  /**
+   * `opts.unauthenticated` is the server's own decision (see
+   * lib/devnotes-unauth.ts); it is the ONLY way the flag can be set. Any flag
+   * fields in the incoming meta are discarded.
+   */
+  async createTask(task: any, opts?: { unauthenticated?: boolean }) {
     const supabase = this.supabase;
     // Extract relational fields handled separately
     const { tags, reminders, attachments, files, ...rawTaskData } = task;
@@ -1349,6 +1361,12 @@ export class SupabaseAdapter implements DatabaseAdapter {
     ) {
       rawTaskData.devnotes_meta = normalizedTaskContent.devnotesMeta;
       delete rawTaskData.devnotesMeta;
+    }
+    if (typeof rawTaskData.devnotes_meta === "string") {
+      rawTaskData.devnotes_meta = stampUnauthenticated(
+        rawTaskData.devnotes_meta,
+        opts?.unauthenticated === true,
+      );
     }
 
     // Only these columns exist on the tasks table
@@ -1546,7 +1564,17 @@ export class SupabaseAdapter implements DatabaseAdapter {
     return this.getTask(newTask.id);
   }
 
-  async updateTask(id: string, updates: any) {
+  /**
+   * `opts.clearUnauthenticatedBy` clears the "User Reported — Unauthenticated"
+   * flag; callers must have verified the actor is a signed-in human. Without
+   * it the stored flag is immutable here, and completing a flagged task throws
+   * UnauthenticatedCompletionBlockedError.
+   */
+  async updateTask(
+    id: string,
+    updates: any,
+    opts?: { clearUnauthenticatedBy?: string },
+  ) {
     const supabase = this.supabase;
     const { tags, reminders, attachments, files, ...rawTaskData } = updates;
     const normalizedTaskContent = normalizeTaskContentFields({
@@ -1685,6 +1713,46 @@ export class SupabaseAdapter implements DatabaseAdapter {
       if (val === undefined) continue;
       const column = fieldMap[key] || key;
       if (allowedColumns.has(column)) taskData[column] = val;
+    }
+
+    // Unauthenticated-report flag: the stored flag can only change through
+    // opts.clearUnauthenticatedBy, and a flagged task cannot be completed.
+    if (
+      taskData.completed === true ||
+      taskData.devnotes_meta !== undefined ||
+      opts?.clearUnauthenticatedBy
+    ) {
+      const { data: metaRow, error: metaError } = await supabase
+        .from("tasks")
+        .select("devnotes_meta")
+        .eq("id", id)
+        .maybeSingle();
+      // Fail closed: if the stored flag cannot be read (error, or no row while
+      // completing), refuse rather than let a flagged task through.
+      if (metaError || (!metaRow && taskData.completed === true)) {
+        throw new UnauthenticatedCompletionBlockedError();
+      }
+      const storedMeta: string | null = metaRow?.devnotes_meta ?? null;
+      if (
+        completionBlocked({
+          completing: taskData.completed === true,
+          existingMeta: storedMeta,
+        })
+      ) {
+        throw new UnauthenticatedCompletionBlockedError();
+      }
+      if (taskData.devnotes_meta !== undefined) {
+        taskData.devnotes_meta = reconcileMetaOnUpdate(
+          taskData.devnotes_meta,
+          storedMeta,
+        );
+      }
+      if (opts?.clearUnauthenticatedBy && storedMeta) {
+        taskData.devnotes_meta = clearUnauthenticatedFlag(
+          taskData.devnotes_meta ?? storedMeta,
+          opts.clearUnauthenticatedBy,
+        );
+      }
     }
 
     // Detect a not-completed -> completed transition so stakeholders get a

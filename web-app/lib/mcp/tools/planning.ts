@@ -10,6 +10,7 @@ import {
   getMobileAdapterForUser,
 } from "@/lib/mobile/api";
 import type { McpTool, McpToolResult } from "@/lib/mcp/server/types";
+import { isCompletionBlockedError } from "@/lib/devnotes-unauth";
 import { getProjectOrgIds, getUserOrgIds } from "@/lib/db/project-orgs";
 
 export type { McpTool };
@@ -383,8 +384,17 @@ export const PLANNING_MCP_TOOLS: McpTool[] = [
       if (Object.keys(updates).length === 0) return errorResult("no_fields_to_update");
 
       const adapter = await getMobileAdapterForUser(ctx.userId);
-      const task = await adapter.updateTask(taskId, updates);
-      return toResult(task);
+      try {
+        const task = await adapter.updateTask(taskId, updates);
+        return toResult(task);
+      } catch (error) {
+        // MCP callers are agent-capable and can never clear the flag; a human
+        // must do it in Focus: Forge before the task can be completed.
+        if (isCompletionBlockedError(error)) {
+          return errorResult(`${error.code}: ${error.message}`);
+        }
+        throw error;
+      }
     },
   },
   {
@@ -442,16 +452,23 @@ export const PLANNING_MCP_TOOLS: McpTool[] = [
       }
 
       const adapter = await getMobileAdapterForUser(ctx.userId);
-      const task = await adapter.updateTask(taskId, {
-        status,
-        completed: status === "done",
-        completed_at: status === "done" ? new Date().toISOString() : null,
-        // Intentionally omit completed_env: the adapter defaults it to Staging
-        // ONLY on a real not-done -> done transition and clears it on uncomplete,
-        // so re-asserting "done" on an already-Production task never demotes it.
-        // Production is reached via promote_task.
-      });
-      return toResult(task);
+      try {
+        const task = await adapter.updateTask(taskId, {
+          status,
+          completed: status === "done",
+          completed_at: status === "done" ? new Date().toISOString() : null,
+          // Intentionally omit completed_env: the adapter defaults it to Staging
+          // ONLY on a real not-done -> done transition and clears it on uncomplete,
+          // so re-asserting "done" on an already-Production task never demotes it.
+          // Production is reached via promote_task.
+        });
+        return toResult(task);
+      } catch (error) {
+        if (isCompletionBlockedError(error)) {
+          return errorResult(`${error.code}: ${error.message}`);
+        }
+        throw error;
+      }
     },
   },
   {

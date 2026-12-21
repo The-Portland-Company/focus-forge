@@ -61,6 +61,7 @@ import {
 import { UserAvatar } from "@/components/user-avatar";
 import { DominoBadge } from "@/components/domino-badge";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import type { DominoTaskSummary } from "@/lib/daily-plan/types";
 import * as Popover from "@radix-ui/react-popover";
 
@@ -1378,6 +1379,7 @@ export function TaskList({
                 {/* Integration provenance (e.g. Swarm Tester) — right end of the
                     row, before the other trailing metadata/action icons. */}
                 <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
 
                 {(task as any).devnotesMeta || (task as any).devnotes_meta ? (
                   <span className="relative group/devnotes flex items-center justify-center w-4">

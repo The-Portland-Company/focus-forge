@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 
 interface UnestimatedTask {
   id: string;
@@ -513,6 +514,7 @@ export function EstimateReviewModal({
               </div>
               <div className="flex items-center gap-2">
                 <TaskSourceIcon source={current.source} sourceUrl={current.sourceUrl} />
+<UnauthenticatedBadge task={current} />
                 <div className="text-base text-white font-medium leading-snug">
                   {current.name}
                 </div>

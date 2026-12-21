@@ -74,6 +74,7 @@ import type { ThreadAction } from "@/lib/email-inbox/thread-actions";
 import { EmailSpamExplainabilityModal } from "@/components/email-spam-explainability-modal";
 import { EmailContextMenu } from "@/components/email-context-menu";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import { cn } from "@/lib/utils";
 
 type LinkedTaskSummary = {
@@ -2268,6 +2269,7 @@ export function EmailWorkList({
                   >
                     <SquareCheckBig className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
                     <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
                     <div className="min-w-0">
                       <div className="break-words text-sm font-medium text-zinc-100">
                         {task.name}
@@ -2337,6 +2339,7 @@ export function EmailWorkList({
                   >
                     <SquareCheckBig className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
                     <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
                     <div className="min-w-0">
                       <div className="break-words text-sm font-medium text-zinc-100">
                         {task.name}

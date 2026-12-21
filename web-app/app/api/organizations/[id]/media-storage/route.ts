@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import { getViewer } from "@/lib/auth/tpc-session";
-import { resolveLocalUser, scopedSupabaseClient } from "@/lib/auth/local-identity";
-import { requireOrgAdmin } from "@/lib/api/authz";
+import { authorizeOrgAdmin } from "@/lib/media-storage/authorize";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { buildStoredDoc, toStatus } from "@/lib/media-storage/config";
 
@@ -17,31 +15,7 @@ import { buildStoredDoc, toStatus } from "@/lib/media-storage/config";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-async function authorize(
-  organizationId: string,
-): Promise<{ errorResponse?: NextResponse; userId?: string }> {
-  const viewer = await getViewer();
-  const localUser = viewer ? await resolveLocalUser(viewer) : null;
-
-  if (!localUser) {
-    return {
-      errorResponse: NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 },
-      ),
-    };
-  }
-
-  const supabase = scopedSupabaseClient(localUser.id);
-  const authz = await requireOrgAdmin(supabase, localUser.id, organizationId);
-  if (!authz.authorized) {
-    return {
-      errorResponse: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
-    };
-  }
-
-  return { userId: localUser.id };
-}
+const authorize = authorizeOrgAdmin;
 
 export async function GET(_request: Request, props: Ctx) {
   try {

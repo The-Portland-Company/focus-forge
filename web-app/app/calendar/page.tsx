@@ -9,6 +9,7 @@ import { useToast } from '@/contexts/ToastContext'
 import { CalendarChat } from '@/components/calendar-chat'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TaskSourceIcon } from '@/components/task-source-icon'
+import { UnauthenticatedBadge } from '@/components/unauthenticated-badge';
 
 export default function CalendarPage() {
   const { user } = useAuth()
@@ -322,6 +323,7 @@ export default function CalendarPage() {
                   <div className="flex items-center gap-2">
                     <GripVertical className="w-4 h-4 text-gray-400" />
                     <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
                     <span className="text-sm text-gray-200">{task.name}</span>
                   </div>
                 </div>
@@ -512,6 +514,7 @@ export default function CalendarPage() {
                                     className="bg-gray-700 text-gray-200 px-2 py-1 rounded text-xs flex items-center gap-1"
                                   >
                                     <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
                                     {task.name}
                                   </span>
                                 ))}

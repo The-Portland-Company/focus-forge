@@ -30,6 +30,7 @@ import {
   type SendApproval,
   type SendTargetState,
 } from "@/lib/ai-agent/approval";
+import { completionBlocked, COMPLETION_BLOCKED_MESSAGE } from "@/lib/devnotes-unauth";
 import { selectTodayTasks } from "@/lib/daily-plan/today-selection";
 import {
   recordAgentToolCallAudit,
@@ -952,6 +953,19 @@ async function completeTask(ctx: AgentToolContext, args: Record<string, any>): P
       error:
         "This task is flagged \"Requires Human in the Loop (HITL) to complete\" and cannot be completed by the AI agent. Flag it for a human to review and complete.",
     };
+  }
+
+  // A task reported by an unauthenticated user stays open until a human
+  // clears the flag in Focus: Forge (see lib/devnotes-unauth.ts).
+  if (completed) {
+    const { data: metaRow } = await ctx.admin
+      .from("tasks")
+      .select("devnotes_meta")
+      .eq("id", task.id)
+      .maybeSingle();
+    if (completionBlocked({ completing: true, existingMeta: metaRow?.devnotes_meta })) {
+      return { ok: false, error: COMPLETION_BLOCKED_MESSAGE };
+    }
   }
 
   const { data, error } = await ctx.admin

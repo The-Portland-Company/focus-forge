@@ -15,6 +15,11 @@ import {
 import { getAdminClient } from "@/lib/supabase/admin";
 import { sendTaskLifecycleNotifications } from "@/lib/task-notifications";
 import { normalizeTaskContentFields } from "@/lib/devnotes-meta";
+import {
+  COMPLETION_BLOCKED_CODE,
+  isCompletionBlockedError,
+  isHumanActor,
+} from "@/lib/devnotes-unauth";
 import { normalizeRichText } from "@/lib/rich-text-sanitize";
 
 export async function GET(
@@ -154,17 +159,48 @@ export async function PATCH(
       }
     }
 
+    // Clearing the "User Reported — Unauthenticated" flag is reserved for a
+    // signed-in human (Supabase session JWT, or a TPC client allow-listed in
+    // FORGE_HUMAN_TPC_CLIENT_IDS). PATs and agent TPC tokens are refused.
+    const wantsClear =
+      raw?.clear_unauthenticated_flag === true ||
+      raw?.clearUnauthenticatedFlag === true;
+    if (wantsClear && !isHumanActor(auth as any)) {
+      return NextResponse.json(
+        mobileFailure(
+          "forbidden",
+          "Only a signed-in human can clear the unauthenticated-report flag",
+        ),
+        { status: 403 },
+      );
+    }
+
     const adapter = await getMobileAdapterForUser(auth.user.id);
-    const updated = await adapter.updateTask(params.id, {
-      ...payload,
-      ...(normalizedTaskContent
-        ? {
-            description: normalizedTaskContent.description,
-            devnotes_meta: normalizedTaskContent.devnotesMeta,
-          }
-        : {}),
-      updated_at: new Date().toISOString(),
-    });
+    let updated;
+    try {
+      updated = await adapter.updateTask(
+        params.id,
+        {
+          ...payload,
+          ...(normalizedTaskContent
+            ? {
+                description: normalizedTaskContent.description,
+                devnotes_meta: normalizedTaskContent.devnotesMeta,
+              }
+            : {}),
+          updated_at: new Date().toISOString(),
+        },
+        wantsClear ? { clearUnauthenticatedBy: auth.user.id } : undefined,
+      );
+    } catch (error) {
+      if (isCompletionBlockedError(error)) {
+        return NextResponse.json(
+          mobileFailure(COMPLETION_BLOCKED_CODE, error.message),
+          { status: 409 },
+        );
+      }
+      throw error;
+    }
 
     void sendTaskLifecycleNotifications({
       taskId: updated.id,

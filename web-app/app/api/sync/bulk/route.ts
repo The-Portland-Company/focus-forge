@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { COMPLETION_BLOCKED_CODE, COMPLETION_BLOCKED_MESSAGE, isTaskWriteBlocked } from '@/lib/devnotes-unauth'
 import { withAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth'
 
 // POST /api/sync/bulk - Perform bulk sync operations
@@ -160,6 +161,15 @@ async function handleTaskOp(supabase: any, action: string, data: any, userId: st
       results.tasks.created.push(created)
       break
     case 'update':
+      if (
+        await isTaskWriteBlocked(supabase, data.id, {
+          completing: data.completed === true,
+          touchesMeta:
+            data.devnotes_meta !== undefined || data.devnotesMeta !== undefined,
+        })
+      ) {
+        throw new Error(`${COMPLETION_BLOCKED_CODE}: ${COMPLETION_BLOCKED_MESSAGE}`)
+      }
       const updateData = { ...data, updatedAt: new Date().toISOString() }
       if (data.completed === true) {
         updateData.completedAt = new Date().toISOString()

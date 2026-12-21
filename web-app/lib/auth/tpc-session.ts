@@ -98,3 +98,14 @@ export async function getTpcSession(): Promise<AuthContext | null> {
     return null;
   }
 }
+
+/**
+ * The caller's current TPC access token (httpOnly cookie), for server-side
+ * calls to TPC Auth on the caller's behalf. Call after getViewer()/
+ * getTpcSession() so a refreshed token is the one returned. Never send it to
+ * the browser.
+ */
+export async function getSessionAccessToken(): Promise<string | null> {
+  const store = await cookies();
+  return store.get(ACCESS_COOKIE)?.value ?? null;
+}

@@ -24,6 +24,8 @@ import {
   decodeDevnotesMeta,
   normalizeTaskContentFields,
 } from "@/lib/devnotes-meta";
+import { deriveUnauthenticated } from "@/lib/devnotes-unauth";
+import { parseDevnotesMetaObject } from "@/lib/devnotes-unauth-shared";
 import { normalizeRichText } from "@/lib/rich-text-sanitize";
 import { PRIME_AGENT_USER_ID } from "@/lib/agents/prime-agent";
 
@@ -175,6 +177,20 @@ export async function POST(request: NextRequest) {
       if (payload.section_id === undefined) payload.section_id = goal.section_id;
     }
 
+    // Unauthenticated-submission flag (see lib/devnotes-unauth.ts contract).
+    // Derived server-side from the submission path, never from the body; the
+    // adapter discards any flag fields in the client's meta and stamps this.
+    let unauthenticatedReport = false;
+    if (
+      normalizedTaskContent?.devnotesMeta &&
+      parseDevnotesMetaObject(normalizedTaskContent.devnotesMeta)
+    ) {
+      unauthenticatedReport = deriveUnauthenticated({
+        headers: request.headers,
+        metaToken: normalizedTaskContent.devnotesMeta,
+      });
+    }
+
     // DevNotes attribution: a bug report is created server-side through the
     // shared Focus Forge PAT, so without this the task's `created_by` would be
     // the PAT owner rather than the person who filed the report. The DevNotes
@@ -197,7 +213,9 @@ export async function POST(request: NextRequest) {
       const email = meta?.creator_email;
       return typeof email === "string" && email.trim() ? email.trim() : null;
     })();
-    if (reporterEmail) {
+    // An unauthenticated reporter's email is unverified: never use it to credit
+    // a real Forge profile.
+    if (reporterEmail && !unauthenticatedReport) {
       const { data: reporter } = await serviceSupabase
         .from("profiles")
         .select("id")
@@ -231,7 +249,8 @@ export async function POST(request: NextRequest) {
     const adapter = await getMobileAdapterForUser(auth.user.id);
     const now = new Date().toISOString();
 
-    const newTask = await adapter.createTask({
+    const newTask = await adapter.createTask(
+      {
       ...payload,
       ...(reporterCreatedBy ? { created_by: reporterCreatedBy } : {}),
       // `source` is never taken from the request body (normalizeTaskInput
@@ -254,7 +273,9 @@ export async function POST(request: NextRequest) {
       updated_at: now,
       completed: payload.completed ?? false,
       priority: payload.priority ?? 4,
-    });
+      },
+      { unauthenticated: unauthenticatedReport },
+    );
 
     void sendTaskLifecycleNotifications({
       taskId: newTask.id,
