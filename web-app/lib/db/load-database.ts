@@ -37,10 +37,40 @@ export async function loadDatabaseForUser(
   const includeInboxItems =
     includeEmailData && options.includeInboxItems !== false;
 
+  // Use service role client to bypass RLS issues with user_organizations table.
+  // Created up front so the first real core reads can start BEFORE the
+  // PostgREST health probe resolves — the probe (~100-300ms) then overlaps real
+  // work instead of blocking it serially.
+  const supabase = createSupabaseClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    },
+  );
+
+  // Initialize the Supabase adapter with service client
+  const adapter = new SupabaseAdapter(supabase, userId);
+
+  // Kick off the health probe and the first real core reads CONCURRENTLY.
+  // Promise.allSettled never rejects, so if the probe comes back unhealthy the
+  // speculative reads are harmlessly discarded (we take the direct-Postgres
+  // fallback below). Behaviour when PostgREST is down is unchanged.
+  const healthPromise = isPostgrestHealthy();
+  const coreReadsPromise = Promise.allSettled([
+    adapter.getOrganizations(),
+    adapter.getProjects(),
+    adapter.getTasks(),
+    adapter.getTags(),
+  ]);
+
   // When PostgREST is in PGRST002 (schema cache down), supabase-js hangs/503s
   // and the app never leaves skeletons. Fall back to direct Postgres for core
   // data so login + Today/Project views still work.
-  const postgrestOk = await isPostgrestHealthy();
+  const postgrestOk = await healthPromise;
   if (!postgrestOk) {
     console.warn(
       "PostgREST unhealthy (PGRST002 or unreachable) — loading core DB via direct Postgres",
@@ -82,18 +112,6 @@ export async function loadDatabaseForUser(
     }
   }
 
-  // Use service role client to bypass RLS issues with user_organizations table
-  const supabase = createSupabaseClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    },
-  );
-
   try {
     const { data: currentProfile, error: currentProfileError } = await supabase
       .from("profiles")
@@ -126,9 +144,6 @@ export async function loadDatabaseForUser(
     );
   }
 
-  // Initialize the Supabase adapter with service client
-  const adapter = new SupabaseAdapter(supabase, userId);
-
   // Fetch all data from Supabase
   let organizations: any[] = [];
   let projects: any[] = [];
@@ -152,14 +167,11 @@ export async function loadDatabaseForUser(
   const projectOwnerMap = new Map<string, string>();
 
   // Parallel core reads — sequential awaits multiplied multi-second PostgREST
-  // latency into multi-minute page loads and infinite loading shells.
+  // latency into multi-minute page loads and infinite loading shells. These
+  // were started up top, concurrently with the health probe, so they are
+  // already in flight; here we just consume them.
   {
-    const settled = await Promise.allSettled([
-      adapter.getOrganizations(),
-      adapter.getProjects(),
-      adapter.getTasks(),
-      adapter.getTags(),
-    ]);
+    const settled = await coreReadsPromise;
     if (settled[0].status === "fulfilled") {
       organizations = settled[0].value;
     } else {

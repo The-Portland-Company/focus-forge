@@ -63,6 +63,7 @@ import {
 import { Database, Project, Task, User as AppUser } from "@/lib/types";
 import { UserAvatar } from "@/components/user-avatar";
 import { getMemojiPath } from "@/lib/memoji";
+import { useUserProfile } from "@/lib/supabase/hooks";
 import { NavTasksBadge } from "@/components/nav-tasks-modal";
 import { ThemeModeToggle } from "@/components/theme-mode-toggle";
 import { Tooltip } from "./tooltip";
@@ -374,6 +375,68 @@ const DEFAULT_NAV_ORDER: readonly string[] = [
 ];
 const NAV_ORDER_STORAGE_KEY = "navItemOrder";
 
+/** First non-empty string, else undefined. */
+function firstNonEmpty(
+  ...values: Array<string | null | undefined>
+): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve the viewer's sidebar identity. PREFERS the `/api/auth/me` profile
+ * (snake_case `profiles` row) over the monolithic `/api/database` payload's
+ * `users[0]` (camelCase), so identity (name, avatar, color, memoji) renders
+ * from the cheap fast-cache endpoint and NEVER blanks to "User" while the
+ * heavy database load is in flight or has failed.
+ */
+export function resolveSidebarIdentity(
+  profile:
+    | {
+        display_name?: string | null;
+        first_name?: string | null;
+        profile_color?: string | null;
+        profile_memoji?: string | null;
+      }
+    | null
+    | undefined,
+  user:
+    | {
+        name?: string | null;
+        firstName?: string | null;
+        profileColor?: string | null;
+        profileMemoji?: string | null;
+      }
+    | null
+    | undefined,
+): {
+  name: string;
+  firstName: string;
+  profileColor: string | undefined;
+  profileMemoji: string | undefined;
+} {
+  return {
+    name:
+      firstNonEmpty(
+        profile?.display_name,
+        profile?.first_name,
+        user?.name,
+        user?.firstName,
+      ) ?? "User",
+    firstName:
+      firstNonEmpty(
+        profile?.first_name,
+        profile?.display_name,
+        user?.firstName,
+        user?.name,
+      ) ?? "User",
+    profileColor: firstNonEmpty(profile?.profile_color, user?.profileColor),
+    profileMemoji: firstNonEmpty(profile?.profile_memoji, user?.profileMemoji),
+  };
+}
+
 export function Sidebar({
   data,
   onAddTask,
@@ -397,6 +460,11 @@ export function Sidebar({
   isRefreshing,
 }: SidebarProps) {
   const router = useRouter();
+  // Identity comes from the cheap `/api/auth/me` fast-cache (profiles row),
+  // preferred over the heavy `/api/database` payload so the viewer's name,
+  // avatar, color and memoji render immediately and never blank to "User".
+  const { profile: viewerProfile } = useUserProfile();
+  const identity = resolveSidebarIdentity(viewerProfile, data.users?.[0]);
   // Initialize with collapsed state by default
   const [expandedOrgs, setExpandedOrgs] = useState<string[]>([]);
   // Email Inbox is an accordion (default collapsed); state persisted in localStorage.
@@ -1381,22 +1449,18 @@ export function Sidebar({
                   keep the normal px-1.5 spacing so both look identical. */}
               <div
                 className={`flex items-center gap-1.5 rounded-lg min-w-0 ${
-                  getMemojiPath(data.users?.[0]?.profileMemoji) ? "-ml-1.5" : ""
+                  getMemojiPath(identity.profileMemoji) ? "-ml-1.5" : ""
                 }`}
               >
                 <UserAvatar
-                  name={
-                    data.users?.[0]?.name ||
-                    data.users?.[0]?.firstName ||
-                    "User"
-                  }
-                  profileColor={data.users?.[0]?.profileColor}
-                  memoji={data.users?.[0]?.profileMemoji}
+                  name={identity.name}
+                  profileColor={identity.profileColor}
+                  memoji={identity.profileMemoji}
                   size={60}
                   className="flex-shrink-0 text-base"
                 />
                 <div className="text-sm text-white font-medium leading-none">
-                  {data.users?.[0]?.firstName || "User"}
+                  {identity.firstName}
                 </div>
               </div>
               {/* Header actions: hidden by default, revealed on hover of this
@@ -1528,8 +1592,8 @@ export function Sidebar({
                   isAddingTask ? "" : "btn-theme-primary"
                 }`}
                 style={
-                  isAddingTask && data.users?.[0]?.profileColor
-                    ? { background: data.users[0].profileColor }
+                  isAddingTask && identity.profileColor
+                    ? { background: identity.profileColor }
                     : undefined
                 }
                 title="Add Task"
@@ -1569,8 +1633,8 @@ export function Sidebar({
                   isAddingTask ? "" : "btn-theme-primary"
                 }`}
                 style={
-                  isAddingTask && data.users?.[0]?.profileColor
-                    ? { background: data.users[0].profileColor }
+                  isAddingTask && identity.profileColor
+                    ? { background: identity.profileColor }
                     : undefined
                 }
               >
