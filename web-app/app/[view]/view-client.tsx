@@ -154,6 +154,11 @@ import {
   deriveDataLoadFlags,
   isFailureOutcome,
 } from "@/lib/view/load-status";
+import {
+  type ScopedLoadGuard,
+  createScopedLoadGuard,
+  orchestrateViewLoad,
+} from "@/lib/view/load-orchestration";
 import { diffFreshTaskIds, diffFreshInboxItemIds } from "@/lib/fresh-data-diff";
 import { DailyPlanCard } from "@/components/daily-plan-card";
 import type { DominoTaskSummary } from "@/lib/daily-plan/types";
@@ -1404,6 +1409,12 @@ export default function ViewPage({
   // merge), so it never evicts other projects' tasks — the sidebar's
   // all-project counts stay intact. Best-effort: the monolithic fetchData owns
   // the error/retry surface, so a failed/aborted prefetch is swallowed.
+  // Single-slot guard so the scoped fetch fires exactly once per project
+  // navigation: an unrelated dep change (identity/user resolving) that re-runs
+  // the initial-load effect for the same project reuses the stored promise
+  // instead of re-firing. Reset implicitly when the viewed project id changes.
+  const scopedLoadGuardRef = useRef<ScopedLoadGuard>(createScopedLoadGuard());
+
   const fetchProjectScoped = useCallback(
     async (projectId: string) => {
       const controller = new AbortController();
@@ -1480,25 +1491,32 @@ export default function ViewPage({
       setCachedProjectHeader(null);
     }
 
-    // Per-project fast prefetch (F1), fired CONCURRENTLY with the monolithic
-    // reads below so the project body paints without waiting on the whole
-    // workspace load.
-    if (view.startsWith("project-")) {
-      const scopedProjectId = view.replace("project-", "");
-      if (scopedProjectId) {
-        void fetchProjectScoped(scopedProjectId);
-      }
-    }
+    // The monolithic whole-workspace read: a light core pass (no email) that
+    // clears the shell skeletons fast, and the heavier email/inbox pass. They
+    // fire CONCURRENTLY with each other (not chained) — they hit different
+    // tables and mergeDatabasePayload keeps each pass to its own slice, so
+    // whichever returns first paints and the other fills in behind it.
+    const runMonolith = () => {
+      void fetchData({ includeEmailData: false, includeInboxItems: false });
+      void fetchData({ includeEmailData: true, includeInboxItems: true });
+    };
 
-    // Two reads: a light core one (no email) that clears the shell skeletons
-    // fast, and the heavier email/inbox one. They are fired CONCURRENTLY, not
-    // chained — the email pass used to wait on the core pass, so the user sat
-    // through core-latency + email-latency back to back and watched the page
-    // fill in stage after stage. They hit different tables and
-    // mergeDatabasePayload keeps each pass to its own slice, so whichever
-    // returns first paints and the other fills in behind it.
-    void fetchData({ includeEmailData: false, includeInboxItems: false });
-    void fetchData({ includeEmailData: true, includeInboxItems: true });
+    // Project views: fire the per-project fast fetch FIRST and defer the
+    // monolith until it SETTLES, so first paint is not starved by the
+    // whole-workspace read saturating the PostgREST pool (cycle-2 regression).
+    // The scoped fetch is fired exactly once per project navigation. Non-project
+    // views keep the old behaviour — fire the monolith immediately.
+    const isProjectView = view.startsWith("project-");
+    const scopedProjectId = isProjectView
+      ? view.replace("project-", "") || null
+      : null;
+    void orchestrateViewLoad({
+      isProjectView,
+      projectId: scopedProjectId,
+      guard: scopedLoadGuardRef.current,
+      runScoped: fetchProjectScoped,
+      runMonolith,
+    });
   }, [fetchData, fetchProjectScoped, user?.id, view, chromeOnly]);
 
   // Refresh the in-memory database whenever something changes the data outside
