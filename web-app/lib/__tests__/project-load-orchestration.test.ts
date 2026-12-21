@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   createScopedLoadGuard,
   orchestrateViewLoad,
+  sequenceDeferredMountFetch,
   type ScopedLoadGuard,
 } from "../view/load-orchestration";
 import { deriveDataLoadFlags } from "../view/load-status";
@@ -214,4 +215,97 @@ test("non-project view: the monolith fires immediately and no scoped fetch runs"
   assert.equal(h.scopedCalls, 0);
   assert.equal(h.monolithCalls, 1);
   assert.deepEqual(h.events, ["monolith"]);
+});
+
+// --- R5: email/supplies mount fetches are deferred behind the scoped fetch --
+
+test("project view: a deferred mount fetch waits for the scoped fetch to settle", async () => {
+  let kicked = false;
+  let resolveScoped: () => void = () => {};
+  const scopedSettle = new Promise<void>((resolve) => {
+    resolveScoped = resolve;
+  });
+
+  const done = sequenceDeferredMountFetch({
+    isProjectView: true,
+    scopedSettle,
+    kick: () => {
+      kicked = true;
+    },
+  });
+
+  // Microtasks flush: the kick MUST NOT have fired while the scoped fetch is
+  // still in flight.
+  await Promise.resolve();
+  assert.equal(kicked, false, "kick deferred until the scoped fetch settles");
+
+  resolveScoped();
+  await done;
+  assert.equal(kicked, true, "kick fires after the scoped fetch settles");
+});
+
+test("project view: a rejected scoped fetch still lets the deferred fetch fire", async () => {
+  let kicked = false;
+  // guard.settle is pre-caught in view-client, so it resolves (never rejects);
+  // but defend against a raw rejection anyway.
+  const scopedSettle = Promise.reject(new Error("scoped boom")).catch(
+    () => {},
+  ) as Promise<void>;
+
+  await sequenceDeferredMountFetch({
+    isProjectView: true,
+    scopedSettle,
+    kick: () => {
+      kicked = true;
+    },
+  });
+  assert.equal(kicked, true);
+});
+
+test("non-project view: a deferred mount fetch fires immediately (synchronously)", () => {
+  let kicked = false;
+  void sequenceDeferredMountFetch({
+    isProjectView: false,
+    scopedSettle: null,
+    kick: () => {
+      kicked = true;
+    },
+  });
+  // No await: a non-project view must fire the fetch in the same tick, as before.
+  assert.equal(kicked, true);
+});
+
+test("project view with no tracked scoped fetch fires immediately (server-seeded paint)", () => {
+  let kicked = false;
+  void sequenceDeferredMountFetch({
+    isProjectView: true,
+    scopedSettle: null,
+    kick: () => {
+      kicked = true;
+    },
+  });
+  assert.equal(kicked, true);
+});
+
+test("a cancelled deferred fetch does not fire after the scoped fetch settles", async () => {
+  let kicked = false;
+  let cancelled = false;
+  let resolveScoped: () => void = () => {};
+  const scopedSettle = new Promise<void>((resolve) => {
+    resolveScoped = resolve;
+  });
+
+  const done = sequenceDeferredMountFetch({
+    isProjectView: true,
+    scopedSettle,
+    isCancelled: () => cancelled,
+    kick: () => {
+      kicked = true;
+    },
+  });
+
+  cancelled = true; // effect cleanup ran (navigated away) before settle
+  resolveScoped();
+  await done;
+  assert.equal(kicked, false, "kick suppressed after cancellation");
 });

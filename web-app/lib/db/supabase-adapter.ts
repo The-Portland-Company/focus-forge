@@ -1050,10 +1050,120 @@ export class SupabaseAdapter implements DatabaseAdapter {
     return this.softDeleteEntity("project", id);
   }
 
-  // Tasks
-  async getTasks(projectId?: string) {
+  /**
+   * Targeted authorization for ONE project that mirrors the access rules of
+   * getProjects() / resolveVisibleProjectIds() / isProjectVisible() EXACTLY,
+   * using single indexed reads instead of loading the whole workspace. This is
+   * the IDOR boundary for the scoped project-view route. Deny-by-default.
+   *
+   * Access is granted when EITHER:
+   *  - the user has an explicit `user_projects` membership for this project, OR
+   *  - the user belongs to an owning org (primary or shared, via
+   *    `project_organizations`) that is "fully visible" to them — i.e. they are
+   *    an owner of that org, or they hold no explicit project memberships in it
+   *    (the same restriction resolveVisibleProjectIds() applies).
+   *
+   * A non-existent or soft-deleted project is denied (getProjects() never
+   * returns deleted rows, so getTasks() returned [] for them).
+   */
+  async canAccessProject(projectId: string): Promise<boolean> {
+    if (!projectId) return false;
     const supabase = this.supabase;
 
+    // One project row (with its org links) + the user's membership scope, all
+    // indexed, fetched together. We never load the whole project list here.
+    const [projectResult, explicitProjectIds, orgMemberships] =
+      await Promise.all([
+        this.selectProjects((select) =>
+          select === "*"
+            ? supabase
+                .from("projects")
+                .select("id,organization_id")
+                .eq("id", projectId)
+                .is("deleted_at", null)
+            : supabase
+                .from("projects")
+                .select(`id,organization_id, ${PROJECT_ORG_EMBED}`)
+                .eq("id", projectId)
+                .is("deleted_at", null),
+        ),
+        this.getUserProjectIds(),
+        this.getOrgMemberships(),
+      ]);
+
+    if (projectResult.error) throw projectResult.error;
+    const projectRow = (projectResult.data || [])[0];
+    // Non-existent or soft-deleted project → deny (matches getProjects()).
+    if (!projectRow) return false;
+
+    // Explicit per-project membership always grants access (mirrors
+    // scope.explicitProjectIds in isProjectVisible()).
+    if (explicitProjectIds.includes(projectId)) return true;
+
+    const owningOrgIds = projectOrgIdsFromRow(projectRow);
+    const membershipByOrg = new Map(
+      (orgMemberships || []).map(
+        (m) => [m.organization_id, m] as const,
+      ),
+    );
+    const memberOwningOrgs = owningOrgIds.filter((orgId) =>
+      membershipByOrg.has(orgId),
+    );
+    if (memberOwningOrgs.length === 0) return false;
+
+    // Owner of ANY owning org → that org is fully visible → access.
+    if (
+      memberOwningOrgs.some((orgId) =>
+        Boolean(membershipByOrg.get(orgId)?.is_owner),
+      )
+    ) {
+      return true;
+    }
+
+    // Non-owner member: an owning org is "fully visible" only when the user has
+    // NO explicit project memberships in it (see resolveVisibleProjectIds()).
+    // If every owning org the user belongs to has explicit projects, the user
+    // is restricted to those explicit projects and cannot see this one.
+    const orgsWithExplicitProjects = await this.getOrgsWithExplicitProjects();
+    return memberOwningOrgs.some(
+      (orgId) => !orgsWithExplicitProjects.has(orgId),
+    );
+  }
+
+  /**
+   * Owning orgs (primary + shared) of every project the user has an explicit
+   * `user_projects` membership in. Mirrors the explicitProjectsByOrganization
+   * keys resolveVisibleProjectIds() builds, using the same targeted reads as
+   * _getProjects()'s explicit-scope fetch (no deleted_at filter, to match).
+   */
+  private async getOrgsWithExplicitProjects(): Promise<Set<string>> {
+    const explicitProjectIds = await this.getUserProjectIds();
+    const orgs = new Set<string>();
+    if (explicitProjectIds.length === 0) return orgs;
+    const supabase = this.supabase;
+    for (let i = 0; i < explicitProjectIds.length; i += 100) {
+      const chunk = explicitProjectIds.slice(i, i + 100);
+      const { data, error } = await this.selectProjects((select) =>
+        select === "*"
+          ? supabase
+              .from("projects")
+              .select("id,organization_id")
+              .in("id", chunk)
+          : supabase
+              .from("projects")
+              .select(`id,organization_id, ${PROJECT_ORG_EMBED}`)
+              .in("id", chunk),
+      );
+      if (error) throw error;
+      for (const row of data || []) {
+        for (const orgId of projectOrgIdsFromRow(row)) orgs.add(orgId);
+      }
+    }
+    return orgs;
+  }
+
+  // Tasks
+  async getTasks(projectId?: string) {
     // If fetching for a specific project, first verify user has access
     if (projectId) {
       const projects = await this.getProjects();
@@ -1064,6 +1174,21 @@ export class SupabaseAdapter implements DatabaseAdapter {
         return [];
       }
     }
+    return this.fetchTasks(projectId);
+  }
+
+  /**
+   * Fetch a single project's tasks WITHOUT the whole-workspace getProjects()
+   * access gate. The CALLER MUST have already authorized access to the project
+   * (e.g. via canAccessProject()). Used by the scoped project-view route, which
+   * does its own targeted authorization; never call with an unauthorized id.
+   */
+  async getTasksForProjectUnchecked(projectId: string) {
+    return this.fetchTasks(projectId);
+  }
+
+  private async fetchTasks(projectId?: string) {
+    const supabase = this.supabase;
 
     console.log("📋 Fetching tasks for user:", this.userId);
     const projects = projectId ? [] : await this.getProjects();

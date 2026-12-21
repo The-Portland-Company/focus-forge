@@ -87,3 +87,36 @@ export async function orchestrateViewLoad(
   // Non-project view: unchanged — fire the monolith immediately.
   deps.runMonolith();
 }
+
+/**
+ * Sequence a non-essential global mount fetch (email inbox / task-links /
+ * on-hand supplies) relative to the scoped project fetch (R5).
+ *
+ * On a `project-*` view these endpoints used to fire in the same tick as the
+ * scoped `/api/projects/[id]/view` read and starve it on the Supabase session
+ * pooler (the inbox read alone can take ~11s), which is why first paint varied
+ * 1.8s→12s. So on a project view we defer their INITIAL kick until the scoped
+ * fetch has SETTLED (resolved or failed); the badges/inbox still populate, just
+ * after first project paint. When there is no scoped fetch to wait for
+ * (`scopedSettle` is null — e.g. a server-seeded first paint, or the fetch was
+ * never tracked), or on a non-project view, the kick fires immediately and
+ * synchronously, exactly as before.
+ *
+ * Returns a promise that resolves once `kick` has run; callers fire-and-forget.
+ */
+export async function sequenceDeferredMountFetch(deps: {
+  /** True for a `project-*` view. */
+  isProjectView: boolean;
+  /** The scoped fetch's settle promise (ScopedLoadGuard.settle), or null. */
+  scopedSettle: Promise<void> | null;
+  /** Whether the kick is still wanted when the settle resolves. */
+  isCancelled?: () => boolean;
+  /** Fire the deferred fetch. */
+  kick: () => void;
+}): Promise<void> {
+  if (deps.isProjectView && deps.scopedSettle) {
+    await deps.scopedSettle;
+  }
+  if (deps.isCancelled?.()) return;
+  deps.kick();
+}

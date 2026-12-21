@@ -158,6 +158,7 @@ import {
   type ScopedLoadGuard,
   createScopedLoadGuard,
   orchestrateViewLoad,
+  sequenceDeferredMountFetch,
 } from "@/lib/view/load-orchestration";
 import { diffFreshTaskIds, diffFreshInboxItemIds } from "@/lib/fresh-data-diff";
 import { DailyPlanCard } from "@/components/daily-plan-card";
@@ -1606,7 +1607,26 @@ export default function ViewPage({
   useEffect(() => {
     if (!view.startsWith("project-") || !database) return;
 
-    void loadProjectInboxItems(view.replace("project-", ""));
+    const projectId = view.replace("project-", "");
+    // R5: defer the project inbox read (the ~11s /api/email/inbox call) until
+    // the scoped project fetch has settled, so it doesn't starve first paint on
+    // the Supabase pooler. The guard's settle promise is set synchronously by
+    // the initial-load effect above (which runs first); when there is none (a
+    // server-seeded first paint) the fetch fires immediately.
+    let cancelled = false;
+    const guard = scopedLoadGuardRef.current;
+    void sequenceDeferredMountFetch({
+      isProjectView: true,
+      scopedSettle:
+        guard.projectId === projectId ? guard.settle : null,
+      isCancelled: () => cancelled,
+      kick: () => {
+        void loadProjectInboxItems(projectId);
+      },
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [database, loadProjectInboxItems, view]);
 
   useEffect(() => {
@@ -1675,19 +1695,42 @@ export default function ViewPage({
 
   useEffect(() => {
     if (!user?.id) return;
-    fetch("/api/email/task-links", { credentials: "include" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((payload) => {
-        if (payload?.links) setEmailTaskLinks(payload.links);
-        if (payload?.aiCreated) setAiCreatedTasks(payload.aiCreated);
-        if (payload?.publicByTaskId)
-          setEmailPublicByTaskId(payload.publicByTaskId);
-        if (payload?.senderByTaskId)
-          setEmailSenderByTaskId(payload.senderByTaskId);
-      })
-      .catch(() => undefined);
-    // Links are user-scoped, not view-scoped — refetching them on every
-    // navigation added a request (and a late re-render) to each view change.
+    let cancelled = false;
+    const kick = () => {
+      fetch("/api/email/task-links", { credentials: "include" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((payload) => {
+          if (cancelled) return;
+          if (payload?.links) setEmailTaskLinks(payload.links);
+          if (payload?.aiCreated) setAiCreatedTasks(payload.aiCreated);
+          if (payload?.publicByTaskId)
+            setEmailPublicByTaskId(payload.publicByTaskId);
+          if (payload?.senderByTaskId)
+            setEmailSenderByTaskId(payload.senderByTaskId);
+        })
+        .catch(() => undefined);
+    };
+    // R5: on a project view, defer this global read until the scoped project
+    // fetch settles so it doesn't contend with first paint; non-project views
+    // (and server-seeded first paints with no tracked scoped fetch) fire it
+    // immediately, as before. Links are user-scoped, not view-scoped — this
+    // effect still runs once per user, not on every navigation.
+    const currentView = viewRef.current;
+    const isProjectView = currentView.startsWith("project-");
+    const guard = scopedLoadGuardRef.current;
+    const projectId = isProjectView
+      ? currentView.replace("project-", "")
+      : null;
+    void sequenceDeferredMountFetch({
+      isProjectView,
+      scopedSettle:
+        projectId && guard.projectId === projectId ? guard.settle : null,
+      isCancelled: () => cancelled,
+      kick,
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [user?.id]);
 
   const clearUndoTimers = () => {
@@ -7647,6 +7690,11 @@ export default function ViewPage({
                     <OnHandSuppliesCard
                       projectId={projectId}
                       className="mb-4"
+                      deferInitialLoadUntil={
+                        scopedLoadGuardRef.current.projectId === projectId
+                          ? scopedLoadGuardRef.current.settle
+                          : null
+                      }
                       labelFor={(s) => {
                         if (s.taskId) {
                           const t = database.tasks.find(

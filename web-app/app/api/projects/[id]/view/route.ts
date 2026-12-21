@@ -58,11 +58,19 @@ export async function GET(
 
     const adapter = new SupabaseAdapter(supabase, user.id);
 
-    // getTasks(projectId) verifies the viewer has access to the project and
-    // returns [] when they don't; the sections/goals reads run through the
-    // RLS-scoped viewer client, so they cannot leak another user's project.
+    // Targeted single-project authorization (IDOR boundary). This mirrors
+    // getProjects()'s access rules exactly but with indexed single-project
+    // reads, so the scoped route no longer loads the user's entire project list
+    // just to gate one project. Deny → empty payload (never leaks another
+    // user's project); the sections/goals reads also run through the RLS-scoped
+    // viewer client as a second line of defense.
+    const canAccess = await adapter.canAccessProject(projectId);
+    if (!canAccess) {
+      return NextResponse.json({ projectId, tasks: [], sections: [], goals: [] });
+    }
+
     const [tasks, sectionsResult, goalsResult] = await Promise.all([
-      adapter.getTasks(projectId),
+      adapter.getTasksForProjectUnchecked(projectId),
       supabase
         .from("sections")
         .select("*")
