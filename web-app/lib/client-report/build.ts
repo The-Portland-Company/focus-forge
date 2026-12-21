@@ -15,7 +15,7 @@ export const STATUS_LABEL: Record<ReportStatus, string> = {
 
 /** The ONLY task fields that ever reach the public page. No internal ids, emails, assignees. */
 export interface ReportTask {
-  /** The task's database id: the stable key for approvals. Never rendered as text. */
+  /** The task's database id: the stable key for approvals. Shown only as a short badge (first 8 characters). */
   id: string;
   /** Stable in-page anchor id, e.g. "task-7". */
   anchor: string;
@@ -26,6 +26,10 @@ export interface ReportTask {
   requestedOn: string | null;
   createdOn: string | null;
   completedOn: string | null;
+  /** Exact timestamps behind the days above (null when a labelled day override won, or there is none). */
+  requestedAt?: string | null;
+  createdAt?: string | null;
+  completedAt?: string | null;
   clientWording: string | null;
   proof: string | null;
   blocker: string | null;
@@ -410,6 +414,9 @@ export function buildReport(input: {
       // (tasks are sometimes logged after the work was done). Not done = dash.
       createdOn: parsed.createdOn ?? laDay(t.created_at),
       completedOn: t.completed ? parsed.completedOn ?? laDay(t.completed_at) : null,
+      requestedAt: parsed.askedOn ? null : msg?.at ?? null,
+      createdAt: parsed.createdOn ? null : t.created_at ?? null,
+      completedAt: t.completed && !parsed.completedOn ? t.completed_at ?? null : null,
       clientWording: parsed.clientWording,
       proof: parsed.proof,
       // A completed task never asks the client anything.

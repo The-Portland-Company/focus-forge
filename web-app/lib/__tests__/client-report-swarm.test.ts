@@ -127,8 +127,12 @@ test("CSP: img-src is exactly the Snap Shoot Share origin (Agent Swarm is not li
 
 test("Done pill is green everywhere: row and modals use the same pill class set", () => {
   const html = strip(renderReportHtml(report(`Proof video: ${VID}`), { done: "1" }));
+  // The list row keeps the Done pill; the modal has none and shows the Completed date in the same green pill.
   const pills = html.match(/<span class="pill s-done">Done<\/span>/g) ?? [];
-  assert.ok(pills.length >= 2, `row and modal pills: ${pills.length}`);
+  assert.equal(pills.length, 1, `Done pills: ${pills.length}`);
+  const modal = /<div class="modal is-open" id="done-task-1"[\s\S]*?<div class="panes">/.exec(html)![0];
+  assert.doesNotMatch(modal, />Done</);
+  assert.match(modal, /<dt>Completed<\/dt><dd><span class="pill s-done">[^<]*20\d\d[^<]*<\/span><\/dd>/);
   assert.match(REPORT_CSS, /\.pill\.s-done\{background:#052e16;border-color:#166534;color:#4ade80\}/);
   assert.match(REPORT_CSS, /\.pill\.s-in_progress\{[^}]*#fbbf24/);
   assert.match(REPORT_CSS, /\.pill\.s-waiting\{[^}]*#fb923c/);
@@ -139,7 +143,8 @@ test("Done pill is green everywhere: row and modals use the same pill class set"
 
 // ---- email card ---------------------------------------------------------------------
 
-const card = (html: string) => /<div class="ecard">[\s\S]*?<a class="eo" href="[^"]*">Open full email[^<]*<\/a><\/div>/.exec(html)![0];
+// The card up to (not including) its own closing tag: it is followed by .right, .panes, .sheet, .modal.
+const card = (html: string) => /<div class="ecard">[\s\S]*?(?=<\/div>(?:<\/div>){4})/.exec(html)![0];
 
 test("email card: Gmail label only for a Gmail mailbox; shows the full transcript with the request marked; no address", () => {
   const gm = strip(renderReportHtml(report(`Proof video: ${VID}`, { provider: "gmail" })));
@@ -155,7 +160,10 @@ test("email card: Gmail label only for a Gmail mailbox; shows the full transcrip
   assert.match(c, /Hi\n/);
   assert.match(c, /<mark id="dmk-task-1">Display opening hours on the front page<\/mark>/);
   assert.match(c, /<a class="eo" href="#dmk-task-1">Jump to your request<\/a>/);
-  assert.match(c, /<a class="eo" href="\?ask=1">Open full email &rsaquo;<\/a>/);
+  // the open-full-email link is a compact icon pinned top-right of the card, not a bottom text link
+  assert.match(c, /^<div class="ecard"><a class="eopen" href="\?ask=1" aria-label="Open full email" title="Open full email"><svg[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(c, /Open full email &rsaquo;/);
+  assert.match(REPORT_CSS, /\.ecard \.eopen\{position:absolute;top:\.5rem;right:\.5rem/);
   assert.doesNotMatch(c, /@|<img|http/);
   // ids stay unique across the page: the ask modal keeps mk-, the done transcript uses dmk-
   assert.equal((gm.match(/id="mk-task-1"/g) ?? []).length, 1);
@@ -176,7 +184,7 @@ test("transcript is the same rendering as the full-email modal, scrolls in a bou
   assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0#dmk-task-1">See what was done<\/a>/);
   // the same body text appears in the ask modal and in the card
   const ask = /<div class="mbody">([\s\S]*?)<\/div><\/div><\/div>/.exec(html)![1];
-  const inCard = /<div class="etx"[^>]*>([\s\S]*?)<\/div><a class="eo"/.exec(html)![1];
+  const inCard = /<div class="etx"[^>]*>([\s\S]*?<\/div>)(?:<\/div>){6}/.exec(html)![1];
   assert.equal(ask.replace(/id="mk-/g, 'id="X-') + "</div>", inCard.replace(/id="dmk-/g, 'id="X-'));
 });
 
@@ -201,7 +209,7 @@ test("page weight: past the budget only the server-selected done modal carries t
   assert.ok((none.match(/href="#done-task-\d+"[^>]*>What was done/g) ?? []).length >= 1, "excerpt-card openers fall back to the modal id");
   // a selected modal always has its transcript, even past the budget, and the opener fragment still resolves
   const sel = strip(renderReportHtml(r, { done: "30", proof: { anchor: "task-30", index: 0 } }));
-  assert.match(/<div class="modal is-open" id="done-task-30"[\s\S]*?<div class="right">/.exec(sel)![0], /<div class="etx"/);
+  assert.match(/<div class="modal is-open" id="done-task-30"[\s\S]*$/.exec(sel)![0], /<div class="right"><div class="ecard">[\s\S]*<div class="etx"/);
   assert.match(sel, /id="dmk-task-30"/);
 });
 
@@ -213,7 +221,7 @@ test("email card: no match falls back to the client wording without a mark; no e
   assert.doesNotMatch(nomatch, /#dmk-task-1/);
   const none = strip(renderReportHtml(report(`Proof video: ${VID}`, { email: false })));
   const c2 = /<div class="ecard"><p class="eh">Request[\s\S]*?<\/div><\/div>/.exec(none)![0];
-  assert.match(c2, /<p class="eh">Request &middot; 12 Dec/);
+  assert.match(c2, /<p class="eh">Request &middot; Dec\. 12th, 2026/);
   assert.match(c2, /Display opening hours on the front page/);
   assert.doesNotMatch(c2, /Gmail|class="gm"|<a /);
 });
@@ -258,8 +266,8 @@ test("server-rendered open modal: is-open class, close link back to the bare URL
   assert.match(done, /<div class="modal is-open" id="done-task-1"/);
   assert.doesNotMatch(done, /<div class="modal is-open" id="ask-task-1"/);
   const dm = /<div class="modal is-open" id="done-task-1"[\s\S]*?<\/div><\/div><\/div><\/div>/.exec(done)![0];
-  assert.match(dm, /<a class="close" href="\?#task-1">Close<\/a>/);
-  assert.match(dm, /<a class="backdrop" href="\?#task-1"/);
+  assert.match(dm, /<a class="close" href="#task-1">Close<\/a>/);
+  assert.match(dm, /<a class="backdrop" href="#task-1"/);
   assert.match(dm, /<a class="lti" href="\?done=1&amp;proof=task-1\.0">Link to this item<\/a>/);
   const ask = strip(renderReportHtml(r, { ask: "1" }));
   assert.match(ask, /<div class="modal is-open" id="ask-task-1"/);
@@ -273,4 +281,5 @@ test("server-rendered open modal: is-open class, close link back to the bare URL
   // a modal not opened by the server closes with a hash only
   assert.match(closed, /<a class="close" href="#task-1">Close<\/a>/);
   assert.doesNotMatch(closed, /class="(?:close|backdrop)" href="\?#/);
+  assert.doesNotMatch(done, /class="(?:close|backdrop)" href="\?#/);
 });

@@ -99,14 +99,18 @@ test("no allowed link: no iframe, no modal, plain 'What was done'", () => {
 
 const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
-test("closed by default: the two-pane modal exists but emits NO iframe until a video is selected", () => {
+test("the first proof video shows by default (no click-to-load); the modal has the title, subject and one description", () => {
   const html = renderReportHtml(report(`${base}\nProof video: ${WATCH} | Cancel flow`));
   assert.match(html, /<a href="#done-task-1" aria-haspopup="dialog">What was done<\/a> \(see proof\)/);
   const m = /<div class="modal" id="done-task-1" role="dialog" aria-modal="true" aria-labelledby="done-task-1-t">([\s\S]*?)<\/div><\/div><\/div><\/div>/.exec(html);
   assert.ok(m, "done modal present");
   assert.match(m![0], /<div class="panes"><div class="left">/);
-  assert.match(m![0], /<div class="pvwait"><a href="\?done=1&amp;proof=task-1\.0">Load the proof<\/a>/);
-  assert.equal((html.match(/<iframe /g) ?? []).length, 0);
+  assert.doesNotMatch(html, /Load the proof|pvwait/);
+  assert.equal((html.match(/<iframe /g) ?? []).length, 1);
+  assert.match(m![0], /<h2 id="done-task-1-t">What was done<\/h2><p class="subj">Budget<\/p>/);
+  // the description appears exactly once (header), never again in the panes
+  assert.equal((m![0].match(/Cancel control added\./g) ?? []).length, 1);
+  assert.match(m![0], /<div class="head">[\s\S]*Cancel control added\.[\s\S]*<div class="panes">/);
 });
 
 test("selected video: one lazy, sandboxed, no-referrer iframe with the derived embed URL and an Open link", () => {
@@ -126,9 +130,11 @@ test("several videos: chooser is same-page links, only the chosen one is embedde
   assert.match(html, /<a class="" href="\?done=1&amp;proof=task-1\.0">1\. &lt;b&gt;one&lt;\/b&gt;<\/a>/);
   assert.match(html, /<a class="on" href="\?done=1&amp;proof=task-1\.1" aria-current="true">2\. &quot;two&quot; &amp; more<\/a>/);
   assert.doesNotMatch(html, /<b>one<\/b>|<script/);
+  // a bad selection falls back to the first video: still exactly one iframe, never the others
   for (const bad of ["task-1.5", "task-9.0", "task-1.-1", "../x.0", "task-1.0.0", "", null]) {
     const h = renderReportHtml(report(d), { proof: parseProofParam(bad as any) });
-    assert.equal((h.match(/<iframe /g) ?? []).length, 0, String(bad));
+    assert.equal((h.match(/<iframe /g) ?? []).length, 1, String(bad));
+    assert.match(h, new RegExp(`<iframe src="${esc(EMBED)}"`), String(bad));
   }
   assert.equal(parseProofParam("a".repeat(65) + ".0"), null);
   assert.deepEqual(parseProofParam("task-1.7"), { anchor: "task-1", index: 7 });
@@ -143,7 +149,7 @@ test("modals cross-link: email <-> what was done", () => {
   });
   const html = renderReportHtml(r);
   assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0(?:#dmk-task-1)?">See what was done<\/a>/);
-  assert.match(html, /<a class="eo" href="\?ask=1">Open full email/);
+  assert.match(html, /<a class="eopen" href="\?ask=1" aria-label="Open full email" title="Open full email"><svg/);
 });
 
 test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosened", () => {
