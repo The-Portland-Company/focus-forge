@@ -7,6 +7,7 @@ import { format, isToday, isTomorrow, isThisWeek, addDays, startOfWeek, endOfWee
 import { getBlockedTaskIds } from '@/lib/dependency-utils'
 import { useIsMobile } from '@/hooks/use-is-mobile'
 import { TaskSourceIcon } from '@/components/task-source-icon'
+import { UnauthenticatedBadge } from '@/components/unauthenticated-badge';
 
 interface KanbanViewProps {
   tasks: Task[]
@@ -224,6 +225,7 @@ export function KanbanView({ tasks, allTasks, projects, onTaskToggle, onTaskEdit
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
                         <div
                           onClick={() => onTaskEdit(task)}
                           className={`text-sm cursor-pointer ${

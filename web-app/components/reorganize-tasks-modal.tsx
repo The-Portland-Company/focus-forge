@@ -17,6 +17,7 @@ import {
   useModalWindow,
 } from "@/components/ui/modal-window";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 
 /**
  * "Reorganize misfiled tasks" — a reusable modal available on any project.
@@ -427,6 +428,7 @@ export function ReorganizeTasksModal({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <TaskSourceIcon source={(item as any).source} sourceUrl={(item as any).sourceUrl} />
+<UnauthenticatedBadge task={(item as any)} />
                             <div className="truncate text-sm text-zinc-200">
                               {item.name}
                             </div>

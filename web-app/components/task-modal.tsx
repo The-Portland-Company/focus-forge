@@ -82,6 +82,8 @@ import { OnHandSuppliesCard } from "@/components/on-hand-supplies-card";
 import { TimePicker } from "@/components/time-picker";
 import { UserAvatar } from "@/components/user-avatar";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { ClearUnauthenticatedFlagButton } from "@/components/clear-unauthenticated-flag-button";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import { RecurringPicker } from "@/components/recurring-picker";
 import {
   parseRecurringPattern,
@@ -1689,6 +1691,7 @@ export function TaskModal({
               >
                 <Link2 className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
                 <TaskSourceIcon source={t.source} sourceUrl={t.sourceUrl} />
+<UnauthenticatedBadge task={t} />
                 <span className="text-sm text-zinc-200 truncate flex-1">
                   {t.name}
                 </span>
@@ -2305,7 +2308,8 @@ export function TaskModal({
               onClick={() => onTaskSelect(parentTask)}
               className="text-sm text-zinc-400 hover:text-zinc-200 flex items-center gap-2"
             >
-              ← Go to parent task: <TaskSourceIcon source={parentTask.source} sourceUrl={parentTask.sourceUrl} /> {parentTask.name}
+              ← Go to parent task: <TaskSourceIcon source={parentTask.source} sourceUrl={parentTask.sourceUrl} />
+<UnauthenticatedBadge task={parentTask} /> {parentTask.name}
             </button>
           )}
 
@@ -2364,6 +2368,8 @@ export function TaskModal({
             <>
             <div className="flex items-center gap-2">
               <TaskSourceIcon source={task?.source} sourceUrl={task?.sourceUrl} className="!mr-0" />
+<UnauthenticatedBadge task={task} />
+              <ClearUnauthenticatedFlagButton task={task} />
               <input
                 id={titleInputId}
                 ref={titleInputRef}
@@ -3015,6 +3021,7 @@ export function TaskModal({
                           <SelectItem key={t.id} value={t.id}>
                             <div className="flex items-center gap-2">
                               <TaskSourceIcon source={t.source} sourceUrl={t.sourceUrl} />
+<UnauthenticatedBadge task={t} />
                               <span>
                                 {t.parentId ? "↳ " : ""}
                                 {t.name}
@@ -4171,6 +4178,7 @@ export function TaskModal({
                             <CornerDownRight className="w-3 h-3 text-zinc-500 shrink-0" />
                           )}
                           <TaskSourceIcon source={t.source} sourceUrl={t.sourceUrl} />
+<UnauthenticatedBadge task={t} />
                           <div className="flex-1 min-w-0">
                             <div
                               className={`text-sm truncate ${
@@ -4305,6 +4313,7 @@ export function TaskModal({
                     )}
                   </button>
                   <TaskSourceIcon source={subtask.source} sourceUrl={subtask.sourceUrl} />
+<UnauthenticatedBadge task={subtask} />
                   {editingSubtaskKey === subtask.id ? (
                     <input
                       ref={editingSubtaskInputRef}

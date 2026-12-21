@@ -6,6 +6,10 @@ import { normalizeTaskContentFields } from "@/lib/devnotes-meta";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { maybeCreateAIMemoryFromEvent } from "@/lib/ai-memory/write";
 import type { EventType } from "@/lib/ai-memory/types";
+import {
+  COMPLETION_BLOCKED_CODE,
+  isCompletionBlockedError,
+} from "@/lib/devnotes-unauth";
 import { requireViewerOrUnauthorized } from "@/lib/auth/require-viewer";
 
 export async function GET(
@@ -108,7 +112,16 @@ export async function PUT(
     };
 
     try {
-      const updatedTask = await adapter.updateTask(params.id, payload);
+      // The web session is a signed-in human, so it may clear the
+      // "User Reported — Unauthenticated" flag (clearing and completing are
+      // separate requests; completing a flagged task is refused).
+      const updatedTask = await adapter.updateTask(
+        params.id,
+        payload,
+        updates?.clearUnauthenticatedFlag === true
+          ? { clearUnauthenticatedBy: user.id }
+          : undefined,
+      );
       if (!updatedTask) {
         return NextResponse.json({ error: "Task not found" }, { status: 404 });
       }
@@ -235,6 +248,12 @@ export async function PUT(
 
       return NextResponse.json(updatedTask);
     } catch (error) {
+      if (isCompletionBlockedError(error)) {
+        return NextResponse.json(
+          { error: error.message, code: COMPLETION_BLOCKED_CODE },
+          { status: 409 },
+        );
+      }
       console.error("PUT /api/tasks/[id] caught error:", error);
       return NextResponse.json(
         { error: "Failed to update task" },

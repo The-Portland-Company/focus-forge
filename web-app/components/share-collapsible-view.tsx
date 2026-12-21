@@ -12,6 +12,7 @@ import { SupplyLine } from "@/components/supply-line";
 import { SupplyTotal } from "@/components/supply-total";
 import { ShareSupplyPanel } from "@/components/share-supply-panel";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 
 export type ShareTask = SupplyLike & {
   id: string;
@@ -155,6 +156,7 @@ export function ShareCollapsibleView({
             <Circle className="h-4 w-4 shrink-0 text-zinc-600" />
           )}
           <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
           <span
             className={
               task.completed
