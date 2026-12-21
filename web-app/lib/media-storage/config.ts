@@ -1,3 +1,4 @@
+import type { LedgerLink } from "./ledger-bridge";
 import {
   encryptMailboxCredentials,
   decryptMailboxCredentials,
@@ -26,6 +27,17 @@ export interface OrgMediaStorageStored {
   label?: string;
   /** encryptMailboxCredentials({ token }) — the Snap Shoot Share tpc_live_ token. */
   tokenCipher?: string;
+  /**
+   * Account Center client id minted by register-from-Forge. This is the local
+   * org <-> client_id link.
+   */
+  clientId?: string;
+  /**
+   * H2 ledger bridge state for the TPC-Auth-sub <-> client_id mapping (the
+   * mapping itself lives in TPC Auth). `pending_sub` = org <-> client_id is
+   * known but the sub half is not recorded yet.
+   */
+  ledgerLink?: LedgerLink;
   updatedAt?: string;
 }
 
@@ -36,6 +48,8 @@ export interface OrgMediaStorageStatus {
   label: string;
   /** True once a token has been stored for this org. */
   configured: boolean;
+  /** Account Center client id when registered via Forge (not a secret). */
+  clientId: string | null;
   updatedAt: string | null;
 }
 
@@ -56,6 +70,7 @@ export function toStatus(raw: unknown): OrgMediaStorageStatus {
         : DEFAULT_SSS_ENDPOINT,
     label: typeof doc.label === "string" ? doc.label : "",
     configured: typeof doc.tokenCipher === "string" && doc.tokenCipher.length > 0,
+    clientId: typeof doc.clientId === "string" && doc.clientId ? doc.clientId : null,
     updatedAt: typeof doc.updatedAt === "string" ? doc.updatedAt : null,
   };
 }
@@ -66,7 +81,13 @@ export function toStatus(raw: unknown): OrgMediaStorageStatus {
  * re-entering the token); a non-blank `token` replaces it.
  */
 export function buildStoredDoc(
-  body: { endpoint?: unknown; label?: unknown; token?: unknown },
+  body: {
+    endpoint?: unknown;
+    label?: unknown;
+    token?: unknown;
+    clientId?: unknown;
+    ledgerLink?: LedgerLink;
+  },
   previousRaw: unknown,
 ): OrgMediaStorageStored {
   const previous = asDoc(previousRaw);
@@ -80,11 +101,27 @@ export function buildStoredDoc(
   if (typeof body.token === "string" && body.token.trim()) {
     tokenCipher = encryptMailboxCredentials({ token: body.token.trim() });
   }
+  // register-from-Forge supplies the new clientId alongside its token. A
+  // hand-pasted replacement token has no known client, so the old (now
+  // possibly wrong) link is dropped; label-only edits keep the existing link.
+  const tokenReplaced = typeof body.token === "string" && !!body.token.trim();
+  const clientId =
+    typeof body.clientId === "string" && body.clientId.trim()
+      ? body.clientId.trim()
+      : tokenReplaced
+        ? undefined
+        : previous.clientId;
+  // The ledger link belongs to a specific client: keep it only while the
+  // client is unchanged, and let a caller supply a fresh one.
+  const ledgerLink =
+    body.ledgerLink ?? (clientId && clientId === previous.clientId ? previous.ledgerLink : undefined);
   return {
     provider: "snap-shoot-share",
     endpoint,
     label,
     ...(tokenCipher ? { tokenCipher } : {}),
+    ...(clientId ? { clientId } : {}),
+    ...(ledgerLink ? { ledgerLink } : {}),
     updatedAt: new Date().toISOString(),
   };
 }

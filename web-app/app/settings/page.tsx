@@ -26,6 +26,7 @@ import { OrganizationSettingsModal } from "@/components/organization-settings-mo
 import { TodoistIntegration } from "@/components/todoist-integration";
 import { SentryIntegration } from "@/components/sentry-integration";
 import { SpecsConnectorSettings } from "@/components/specs-connector-settings";
+import { ConnectorsSettings } from "@/components/connectors-settings";
 import { Database, EmailSignature, Organization } from "@/lib/types";
 import { useUserPreferences, useUserProfile } from "@/lib/supabase/hooks";
 import {
@@ -2750,6 +2751,19 @@ export default function SettingsPage() {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Connectors Section */}
+          <div id="connectors" className="scroll-mt-8">
+            <h2 className="text-xl font-semibold mb-6">Connectors</h2>
+            <ConnectorsSettings
+              organizations={(database?.organizations ?? []).map((o) => ({
+                id: o.id,
+                name: o.name,
+                canManage: !!profile?.id && o.ownerId === profile.id,
+              }))}
+              defaultEmail={profile?.email ?? undefined}
+            />
           </div>
 
           {/* Personal Access Tokens */}
