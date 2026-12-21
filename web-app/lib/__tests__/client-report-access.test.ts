@@ -232,7 +232,7 @@ test("modal: CSS-only :target dialog, anchors only, no script, closeable by link
   assert.match(m![0], /<a class="backdrop" href="#task-1" tabindex="-1" aria-hidden="true"><\/a>/);
   assert.match(m![0], /<a class="close" href="#task-1">Close<\/a>/);
   assert.match(m![0], /<h2 id="ask-task-1-t">Mail from ann@client\.com<\/h2>/);
-  assert.match(m![0], /Ann &middot; 12 December 2026/);
+  assert.match(m![0], /Ann &middot; Dec\. 12th, 2026/);
   assert.match(m![0], /class="mbody"/);
   // the bottom "Source emails" section remains as the fallback
   assert.match(html, /<h2 id="source-emails">Source emails<\/h2>/);

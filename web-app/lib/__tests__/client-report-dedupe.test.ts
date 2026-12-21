@@ -97,9 +97,8 @@ test("dedupe: identical lines in two different emails are each kept", () => {
   for (let i = 0; i < 2; i++) assert.equal(notes(r, i)[0].text, "- Same line everywhere");
 });
 
-test("close links: in-place modals close with a hash only; the server-opened one clears the query", () => {
+test("close links are always hash-only (no navigation), including for a server-opened modal", () => {
   assert.equal(closeHref({ anchor: "task-7" } as never), "#task-7");
-  assert.equal(closeHref({ anchor: "task-7" } as never, true), "?#task-7");
   const r = build(
     [{ id: "g1", name: "A", description: src(T1, "N", ["- x"]) }],
     [task(7, "g1", "x")],
@@ -109,6 +108,7 @@ test("close links: in-place modals close with a hash only; the server-opened one
   assert.match(closed, /<a href="#(mk|ask)-task-7" aria-haspopup="dialog">What you asked<\/a>/);
   assert.doesNotMatch(closed, /href="\?#/);
   const open = renderReportHtml(r, { ask: "7" });
-  assert.match(open, /<div class="modal is-open" id="ask-task-7"[\s\S]*?<a class="close" href="\?#task-7">/);
+  assert.match(open, /<div class="modal is-open" id="ask-task-7"[\s\S]*?<a class="close" href="#task-7">/);
+  assert.doesNotMatch(open, /href="\?#/);
   assert.match(open, /Link to this item/);
 });

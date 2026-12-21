@@ -253,9 +253,9 @@ test("route passes the link creator and the app access check into the report loa
 
 test("dates column: three dates in short format, dash when missing, request date not in the asked label", () => {
   const html = renderReportHtml(REPORT);
-  assert.match(html, /<dt>Requested<\/dt><dd>12 Dec 2026<\/dd>/);
-  assert.match(html, /<dt>Task created<\/dt><dd>13 Dec 2026<\/dd>/);
-  assert.match(html, /<dt>Completed<\/dt><dd>14 Dec 2026<\/dd>/);
+  assert.match(html, /<dt>Requested<\/dt><dd>Dec\. 12th, 2026<\/dd>/);
+  assert.match(html, /<dt>Task created<\/dt><dd>Dec\. 13th, 2026<\/dd>/);
+  assert.match(html, /<dt>Completed<\/dt><dd>Dec\. 14th, 2026<\/dd>/);
   // second fixture task has no dates at all: three dashes
   assert.equal((html.match(/<dd>&mdash;<\/dd>/g) ?? []).length, 3);
   // The "What you asked" heading no longer carries a date.

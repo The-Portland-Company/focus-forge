@@ -84,8 +84,10 @@ test("render: the list sits under the selected video and caption; switching the 
   assert.doesNotMatch(two, /Open the home page/);
   const img = strip(renderReportHtml(r, { done: "1", proof: { anchor: "task-1", index: 2 } }));
   assert.match(img, /Steps in this image[\s\S]*<li>The weekend rows are red<\/li>/);
-  // closed state emits no steps at all
-  assert.doesNotMatch(strip(renderReportHtml(r)), /class="steps"/);
+  // no selection: the FIRST video and its steps show by default, never the other proofs'
+  const dflt = strip(renderReportHtml(r));
+  assert.match(dflt, /<li>Open the home page<\/li>/);
+  assert.doesNotMatch(dflt, /Sign in on the second device|The weekend rows are red/);
 });
 
 test("render: a video without steps shows no list", () => {

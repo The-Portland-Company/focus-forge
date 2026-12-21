@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { formatShortDay, formatLaDateTime } from "./dates";
+import { formatShortDay, formatLaDateTime, formatPrettyDay, formatPrettyWhen, shortTaskId } from "./dates";
 import { MAX_PROOF_ITEMS, type ProofExtra, type ProofSource, type ProofVideo } from "./proof";
 import { findHighlights, type HighlightRange } from "./highlight";
 import { STATUS_LABEL, type ApprovalSide, type ClientReport, type ReportApprovals, type ReportEmail, type ReportTask } from "./build";
@@ -11,17 +11,10 @@ import { STATUS_LABEL, type ApprovalSide, type ClientReport, type ReportApproval
  * value goes through escapeHtml.
  */
 
-const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
-
+/** An ISO day (or a string starting with one) in the report style, "Jan. 1st, 2026"; "" when unusable. */
 export function formatReportDate(iso: string | null): string {
-  const m = iso ? /^(\d{4})-(\d{2})-(\d{2})/.exec(iso) : null;
-  if (!m) return "";
-  const month = MONTHS[Number(m[2]) - 1];
-  if (!month) return "";
-  return `${Number(m[3])} ${month} ${m[1]}`;
+  const m = iso ? /^(\d{4}-\d{2}-\d{2})/.exec(iso) : null;
+  return m ? formatPrettyDay(m[1]) : "";
 }
 
 const URL_RE = /https:\/\/[^\s<>"')\]]+/gi;
@@ -135,6 +128,7 @@ h3{font-size:1rem;line-height:1.35;margin:0;white-space:normal}
 h3 a{color:var(--foreground);text-decoration:none}
 h3 a:hover{text-decoration:underline}
 .num{color:var(--muted-foreground);font-weight:600}
+.idb{display:inline-block;padding:.05rem .5rem;border-radius:99px;border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground);font-size:.75rem;font-weight:600;letter-spacing:.03em;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:middle}
 .pill{display:inline-flex;align-items:center;gap:.35rem;padding:.15rem .6rem;border-radius:99px;font-size:.78rem;font-weight:600;border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground);white-space:nowrap}
 .pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor}
 .pill.s-done{background:#052e16;border-color:#166534;color:#4ade80}
@@ -156,6 +150,15 @@ h3 a:hover{text-decoration:underline}
 .dates div{display:flex;justify-content:space-between;gap:.75rem;font-size:.85rem}
 .dates dt{margin:0;color:var(--muted-foreground);font-size:.8rem}
 .dates dd{margin:0;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.modal .dates.hrow{display:flex;flex-wrap:wrap;gap:.35rem 1.5rem;margin:.6rem 0 0}
+.modal .dates.hrow div{display:block}
+.modal .dates.hrow dt{display:block;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.modal .dates.hrow dd{text-align:left;white-space:normal;font-size:.85rem}
+.modal .dates.hrow .pill{white-space:normal}
+.modal .head .subj{margin:.25rem 0 0;font-size:1.05rem;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.modal .head .bline{margin:.4rem 0 0}
+.modal .head .did{margin:.5rem 0 0;font-size:.9rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.modal .head .dpill{margin:.6rem 0 0}
 .emails h2{margin-top:3rem}
 .email{margin:0 0 1rem;padding:1rem 1.25rem;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);scroll-margin-top:1rem}
 .email h3{margin-bottom:.15rem}
@@ -169,6 +172,8 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 .modal:has(:target){display:flex}
 body:has(.modal:target),body:has(.modal.is-open){overflow:hidden}
 body:has(.modal :target){overflow:hidden}
+body:has(.task:target,.email:target) .modal.is-open{display:none}
+body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .modal .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.72)}
 .modal .sheet{position:relative;display:flex;flex-direction:column;width:100%;max-width:44rem;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .modal .head{display:flex;gap:1rem;justify-content:space-between;align-items:flex-start;padding:1rem 1.25rem;border-bottom:1px solid var(--border)}
@@ -217,18 +222,23 @@ a.ecard:focus-visible{outline:2px solid #8ab4f8;outline-offset:2px}
 .ecard .etx{max-height:22rem;overflow:auto;overscroll-behavior:contain;margin:.35rem 0 .35rem;padding:.5rem .6rem;border:1px solid #e8eaed;border-radius:.4rem;background:#fafafa;font-size:.85rem;line-height:1.5;color:#3c4043;overflow-wrap:anywhere}
 .ecard .etx .att{margin:1rem 0 .4rem;border-top:1px solid #dadce0;color:#202124;font-size:.82rem}
 .ecard .etx .listed{color:#5f6368}
+.ecard{position:relative}
+.ecard .eh{padding-right:2rem}
+.ecard .eopen{position:absolute;top:.5rem;right:.5rem;display:flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;border-radius:.4rem;color:#1a56c4}
+.ecard .eopen:hover{background:#e8f0fe}
+.ecard .eopen svg{width:1rem;height:1rem}
 .ecard .eo{margin:.2rem .9rem .2rem 0}
 .ecard .eo{display:inline-block;margin:.25rem 0 0;text-decoration:underline;font-size:.78rem;font-weight:600;color:#1a56c4}
 .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .75rem}
 .chips a{padding:.25rem .7rem;border:1px solid var(--border);border-radius:99px;background:var(--muted);color:var(--muted-foreground);font-size:.8rem;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
 .chips a.on{background:var(--ask);border-color:var(--ask-edge);color:var(--foreground)}
-.pvwait{display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;border:1px dashed var(--border);border-radius:var(--radius);color:var(--muted-foreground)}
 .pvp iframe{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:var(--radius);background:#000}
 .pvp .cap{margin:.5rem 0 0;font-size:.85rem;color:var(--muted-foreground);overflow-wrap:anywhere}
 .pvp .open{display:inline-block;margin:.35rem 0 0;font-size:.85rem}
+.pvp .steps:first-child{margin-top:0}
 @media (min-width:48rem){
 .modal .sheet.wide{height:calc(100dvh - 2rem)}
-.panes{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);overflow:hidden;flex:1}
+.panes{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);overflow:hidden;flex:1}
 .panes>div{overflow:auto;overscroll-behavior:contain}
 .panes .right{border-top:0;border-left:1px solid var(--border)}
 }
@@ -358,7 +368,7 @@ function markIdFor(task: ReportTask, prefix: "mk" | "dmk" = "mk"): (n: number) =
 
 function renderModal(task: ReportTask, email: ReportEmail, doneFrag: string | null, open: boolean): string {
   const id = modalId(task);
-  const back = closeHref(task, open);
+  const back = closeHref(task);
   const date = formatReportDate(email.date);
   const ranges = highlightsFor(task, email);
   const markId = markIdFor(task);
@@ -388,13 +398,28 @@ function doneModalId(task: ReportTask): string {
   return `done-${anchorId(task.anchor)}`;
 }
 
+function whenCell(at: string | null | undefined, on: string | null): string {
+  return escapeHtml(formatPrettyWhen(at, on)) || "&mdash;";
+}
+
+/** Requested / Task created / Completed as a list-row column. */
 function datesDl(task: ReportTask): string {
-  const day = (iso: string | null) => formatShortDay(iso) || "&mdash;";
   return (
     `<dl class="dates">` +
-    `<div><dt>Requested</dt><dd>${day(task.requestedOn)}</dd></div>` +
-    `<div><dt>Task created</dt><dd>${day(task.createdOn)}</dd></div>` +
-    `<div><dt>Completed</dt><dd>${day(task.completedOn)}</dd></div></dl>`
+    `<div><dt>Requested</dt><dd>${whenCell(task.requestedAt, task.requestedOn)}</dd></div>` +
+    `<div><dt>Task created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
+    `<div><dt>Completed</dt><dd>${whenCell(task.completedAt, task.completedOn)}</dd></div></dl>`
+  );
+}
+
+/** The same three dates as one horizontal row in the modal header; Completed wears the green badge. */
+function datesRow(task: ReportTask): string {
+  const done = formatPrettyWhen(task.completedAt, task.completedOn);
+  return (
+    `<dl class="dates hrow">` +
+    `<div><dt>Requested</dt><dd>${whenCell(task.requestedAt, task.requestedOn)}</dd></div>` +
+    `<div><dt>Task created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
+    `<div><dt>Completed</dt><dd>${done ? `<span class="pill s-done">${escapeHtml(done)}</span>` : "&mdash;"}</dd></div></dl>`
   );
 }
 
@@ -459,12 +484,12 @@ function doneHref(task: ReportTask, i?: number, frag = ""): string {
 }
 
 /**
- * Close returns to the request. A modal opened in place (CSS :target) closes with a
- * hash-only link, so nothing is fetched. Only the server-opened modal (is-open from
- * ?ask/?done) must navigate, to clear that query.
+ * Close returns to the request with a hash-only link, so nothing is fetched. A
+ * server-opened modal (is-open from ?ask/?done) hides in CSS as soon as the
+ * hash points at a task or email row (see REPORT_CSS), and the query stays.
  */
-export function closeHref(task: ReportTask, serverOpen = false): string {
-  return `${serverOpen ? "?" : ""}#${anchorId(task.anchor)}`;
+export function closeHref(task: ReportTask): string {
+  return `#${anchorId(task.anchor)}`;
 }
 
 function linkToThis(href: string | null): string {
@@ -482,7 +507,19 @@ function stepsHtml(steps: string[], what: "video" | "image"): string {
   return `<div class="steps"><h3 class="stt">Steps in this ${what}</h3><ol>${steps.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ol></div>`;
 }
 
-function proofPane(task: ReportTask, it: ProofItem, i: number): string {
+/** Task-id badge: the real Forge task id, short form "#1A2B3C4D"; falls back to the title's own "#n" when a task has no id. */
+function idBadge(task: ReportTask, fallback: string): string {
+  const short = shortTaskId(task.id);
+  const label = short ? `#${short}` : fallback;
+  return label ? `<span class="idb" title="Task ID">${escapeHtml(label)}</span>` : "";
+}
+
+/** Captions that merely repeat the task text are dropped: the description lives in the modal header only. */
+function captionHtml(caption: string | null, dups: string[]): string {
+  return caption && !dups.includes(caption.trim().toLowerCase()) ? `<p class="cap">${escapeHtml(caption)}</p>` : "";
+}
+
+function proofPane(task: ReportTask, it: ProofItem, i: number, dups: string[]): string {
   const a = anchorId(task.anchor);
   const label = itemLabel(it, i);
   const link = (href: string, text: string) =>
@@ -495,13 +532,13 @@ function proofPane(task: ReportTask, it: ProofItem, i: number): string {
       `referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin" allow="fullscreen" allowfullscreen></iframe>` +
       (v.source === "agent-swarm" ? swarmOverlay("video") : "") +
       `</div>` +
-      (v.caption ? `<p class="cap">${escapeHtml(v.caption)}</p>` : "") +
+      captionHtml(v.caption, dups) +
       stepsHtml(v.steps, "video") +
       link(v.watchUrl, "Open in Snap Shoot Share") + `</div>`
     );
   }
   const x = it.x;
-  const cap = x.caption ? `<p class="cap">${escapeHtml(x.caption)}</p>` : "";
+  const cap = captionHtml(x.caption, dups);
   if (it.kind === "image" && x.src) {
     return (
       `<div class="pvp"><div class="mbox">` +
@@ -523,6 +560,9 @@ function clip(t: string, max: number): string {
   const one = t.replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max - 1).trimEnd()}\u2026` : one;
 }
+
+const OPEN_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
 
 const GMAIL_MARK =
   '<svg class="gm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.5" y="4.5" width="21" height="15" rx="2.5" fill="#fff" stroke="#dadce0"/>' +
@@ -553,10 +593,12 @@ function emailCard(task: ReportTask, email: ReportEmail | undefined, href: strin
   }
   if (!excerpt) excerpt = `<div class="ex">${wording ? escapeHtml(wording) : "&mdash;"}</div>`;
   if (!email) {
-    const day = formatShortDay(task.requestedOn);
+    const day = formatPrettyDay(task.requestedOn);
     return `<div class="ecard"><p class="eh">Request${day ? ` &middot; ${escapeHtml(day)}` : ""}</p>${excerpt}</div>`;
   }
-  const open = href ? `<a class="eo" href="${escapeHtml(href)}">Open full email &rsaquo;</a>` : "";
+  const open = href
+    ? `<a class="eopen" href="${escapeHtml(href)}" aria-label="Open full email" title="Open full email">${OPEN_ICON}</a>`
+    : "";
   const dmk = markIdFor(task, "dmk");
   const jump = full && ranges.length > 0 ? `<a class="eo" href="#${dmk(0)}">Jump to your request</a>` : "";
   // The same rendering function as the full-email modal: one code path for escaping and scrubbing.
@@ -565,49 +607,56 @@ function emailCard(task: ReportTask, email: ReportEmail | undefined, href: strin
     : excerpt;
   const date = formatReportDate(email.date);
   return (
-    `<div class="ecard">` +
+    `<div class="ecard">${open}` +
     `<p class="eh">${email.gmail ? GMAIL_MARK + "Email &middot; Gmail" : "Email"}</p>` +
     `<div class="er"><span class="av" aria-hidden="true">${escapeHtml(initialOf(email.sender))}</span>` +
     `<span class="who"><strong>${escapeHtml(email.sender)}</strong>${date ? `<span class="when">${escapeHtml(date)}</span>` : ""}</span></div>` +
-    `<p class="esub">${escapeHtml(email.subject)}</p>${jump}${ranges.length === 0 && full ? excerpt : ""}${body}${open}</div>`
+    `<p class="esub">${escapeHtml(email.subject)}</p>${jump}${ranges.length === 0 && full ? excerpt : ""}${body}</div>`
   );
 }
 
 /**
- * Two panes: what was done (text, status, dates, the request as an email card)
- * and the proof (videos, images, runs). No script. Only the ONE selected item
- * of the ONE selected request is ever emitted as an iframe or image
- * (?proof=<anchor>.<n>, a link back to this same page), because browsers still
- * fetch lazy iframes inside display:none containers, and 20 requests must not
- * start 40 loads.
+ * The "What was done" modal. Header: the title, the task subject, the Forge id
+ * badge, the task description and a row of dates. Body: two panes, the proof
+ * (the first video and its steps are shown straight away; chips switch between
+ * several) and the request as an email card. No script. Only the ONE selected
+ * (default: first) item of each request is emitted as an iframe or image,
+ * never the others, so a request with many proofs starts one load, not many.
  */
 function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | null, open: boolean): string {
   const id = doneModalId(task);
   const a = anchorId(task.anchor);
-  const back = closeHref(task, open);
+  const back = closeHref(task);
   const items = proofItems(task);
   const showBar = task.percent !== null && (task.status === "in_progress" || task.status === "waiting");
-  const chosen = sel && sel.anchor === a && sel.index < items.length ? sel.index : null;
+  const picked = sel && sel.anchor === a && sel.index < items.length ? sel.index : null;
+  const current = picked ?? 0;
+  const { num, rest } = splitNumber(task.title);
+  const dups = [rest, task.proof ?? ""].map((t) => t.trim().toLowerCase()).filter(Boolean);
   const chooser =
     items.length > 1
-      ? `<div class="chips">${items.map((it, i) => `<a class="${i === chosen ? "on" : ""}" href="${escapeHtml(doneHref(task, i))}"${i === chosen ? ' aria-current="true"' : ""}>${i + 1}. ${escapeHtml(itemLabel(it, i))}${itemSource(it) === "agent-swarm" ? ` ${swarmBadge()}` : ""}</a>`).join("")}</div>`
+      ? `<div class="chips">${items.map((it, i) => `<a class="${i === current ? "on" : ""}" href="${escapeHtml(doneHref(task, i))}"${i === current ? ' aria-current="true"' : ""}>${i + 1}. ${escapeHtml(itemLabel(it, i))}${itemSource(it) === "agent-swarm" ? ` ${swarmBadge()}` : ""}</a>`).join("")}</div>`
       : "";
-  const player =
-    chosen !== null
-      ? proofPane(task, items[chosen], chosen)
-      : `<div class="pvwait"><a href="${escapeHtml(doneHref(task, 0))}">Load the proof</a></div>`;
+  const player = proofPane(task, items[current], current, dups);
+  // Done is shown by the green Completed date; any other status keeps its pill (and bar).
+  const statusLine =
+    task.status === "done"
+      ? ""
+      : `<div class="dpill">${statusPill(task)}</div>` +
+        (showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : "");
   return (
     `<div class="modal${open ? " is-open" : ""}" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-t">` +
     `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
-    `<div class="sheet wide"><div class="head"><div><h2 id="${id}-t">${escapeHtml(task.title)}</h2>` +
-    `<p class="meta">What was done and the proof</p>${linkToThis(doneHref(task, chosen ?? undefined))}</div><a class="close" href="${back}">Close</a></div>` +
-    `<div class="panes"><div class="left">` +
-    `<div class="dpill">${statusPill(task)}</div>` +
-    (showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : "") +
-    `<div class="dtext">${task.proof ? `<div class="did">${text(task.proof)}</div>` : `<div class="empty">Not yet</div>`}</div>` +
-    datesDl(task) +
-    card +
-    `</div><div class="right">${chooser}${player}</div>` +
+    `<div class="sheet wide"><div class="head"><div><h2 id="${id}-t">What was done</h2>` +
+    `<p class="subj">${escapeHtml(rest)}</p>` +
+    `<p class="bline">${idBadge(task, num)}</p>` +
+    (task.proof ? `<div class="did">${text(task.proof)}</div>` : "") +
+    statusLine +
+    datesRow(task) +
+    linkToThis(doneHref(task, picked ?? undefined)) +
+    `</div><a class="close" href="${back}">Close</a></div>` +
+    `<div class="panes"><div class="left">${chooser}${player}</div>` +
+    `<div class="right">${card}</div>` +
     `</div></div></div>`
   );
 }
@@ -703,7 +752,7 @@ function item(task: ReportTask, o: ItemOpts): string {
 
   return (
     `<li class="task s-${task.status}" id="${a}">` +
-    `<div class="cell"><h3><a href="#${a}">${num ? `<span class="num">${escapeHtml(num)}</span> ` : ""}${escapeHtml(rest)}</a></h3></div>` +
+    `<div class="cell"><h3><a href="#${a}">${idBadge(task, num) ? `${idBadge(task, num)} ` : ""}${escapeHtml(rest)}</a></h3></div>` +
     `<div class="cell pillcell">${statusPill(task)}` +
     `${showBar ? `<progress max="100" value="${task.percent}" aria-label="Progress ${task.percent}%"></progress>` : ""}</div>` +
     `${askedCell}${didCell}${datesCell}${blkCell}${approvalCell(task, o.appr)}</li>`
