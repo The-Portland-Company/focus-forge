@@ -148,6 +148,12 @@ import {
 } from "@/lib/email-inbox/shared";
 import { startVisibilityPoller } from "@/lib/visibility-poller";
 import { mergeDatabasePayload } from "@/lib/database-state";
+import {
+  type CoreLoadStatus,
+  classifyDatabaseResponse,
+  deriveDataLoadFlags,
+  isFailureOutcome,
+} from "@/lib/view/load-status";
 import { diffFreshTaskIds, diffFreshInboxItemIds } from "@/lib/fresh-data-diff";
 import { DailyPlanCard } from "@/components/daily-plan-card";
 import type { DominoTaskSummary } from "@/lib/daily-plan/types";
@@ -660,6 +666,15 @@ export default function ViewPage({
     return (initialCacheRef.current?.data.inboxItems.length ?? 0) > 0;
   });
 
+  // Explicit core-load status so a FAILED load is distinguishable from a
+  // genuinely-empty workspace. Previously every failure branch wrote an empty
+  // database into state, flipping the UI to a permanent "No tasks" success
+  // shell with no retry. Seed `"loaded"` when we already have real/cached data
+  // on first render, else `"loading"`.
+  const [coreLoadStatus, setCoreLoadStatus] = useState<CoreLoadStatus>(() =>
+    initialData || initialCacheRef.current?.data ? "loaded" : "loading",
+  );
+
   // Stable empty database used to render real chrome instantly while the real
   // data is still loading. Identity is stable across renders so memoized
   // derivations and effects don't churn while `databaseState` is null.
@@ -669,10 +684,14 @@ export default function ViewPage({
   }
   // `database` is ALWAYS non-null in the render body so every view's static
   // chrome (sidebar, headers, search, buttons, tabs) renders immediately.
-  // `isDataLoading` is true only on the true first load (no cached data yet)
-  // and drives the granular, data-region-only skeletons.
+  // `isDataLoading` drives the granular, data-region-only skeletons;
+  // `loadFailed` drives the inline error + Retry. Both require no data present
+  // so a failed background refresh never blanks data already on screen.
   const database = databaseState ?? emptyDatabaseRef.current;
-  const isDataLoading = databaseState === null;
+  const { isDataLoading, loadFailed } = deriveDataLoadFlags({
+    hasData: databaseState !== null,
+    coreLoadStatus,
+  });
   // Mirror of databaseState readable synchronously inside fetchData without
   // adding it to the callback's dependency array.
   const databaseStateRef = useRef<Database | null>(null);
@@ -1215,18 +1234,22 @@ export default function ViewPage({
       includeInboxItems?: boolean;
     }) => {
       const controller = new AbortController();
-      // Core load must finish sooner; email pass can take longer.
-      const abortMs =
+      // The "core pass" (no email, no inbox items) is the light read that
+      // clears the shell skeletons fast; it owns the coreLoadStatus machine.
+      const isCorePass =
         options?.includeEmailData === false &&
-        options?.includeInboxItems === false
-          ? 12_000
-          : 20_000;
+        options?.includeInboxItems === false;
+      // Core load must finish sooner; email pass can take longer.
+      const abortMs = isCorePass ? 12_000 : 20_000;
       const timeoutId = window.setTimeout(() => controller.abort(), abortMs);
       // Show the inline header refresh spinners only when we already have data
       // on screen (i.e. this is a background refresh, not the first load).
       const isBackgroundRefresh = databaseStateRef.current !== null;
       if (isBackgroundRefresh) {
         setIsRefreshing(true);
+      } else if (isCorePass) {
+        // True first load, nothing on screen yet → explicit loading state.
+        setCoreLoadStatus("loading");
       }
       // Always include inbox items on the initial fetch: the sidebar Email
       // badges render on every view and read from data.inboxItems, so omitting
@@ -1257,7 +1280,13 @@ export default function ViewPage({
           ? await response.json()
           : null;
 
-        if (response.status === 401) {
+        const outcome = classifyDatabaseResponse({
+          ok: response.ok,
+          status: response.status,
+          data,
+        });
+
+        if (outcome === "unauthorized") {
           const loginParams = new URLSearchParams({
             from: `/${view}`,
           });
@@ -1265,30 +1294,26 @@ export default function ViewPage({
           return;
         }
 
-        if (!response.ok) {
-          console.error("Database API request failed:", response.status, data);
-          setDatabase((prev) => prev ?? createEmptyDatabase());
+        if (isFailureOutcome(outcome)) {
+          // Leave databaseState untouched: null → skeleton/error+Retry, prior
+          // real data → stays on screen. NEVER write an empty database on
+          // failure (that was the permanent false-empty "No tasks" bug).
+          console.error(
+            "Database API load failed:",
+            outcome,
+            response.status,
+            data,
+          );
+          if (isCorePass) setCoreLoadStatus("error");
           return;
         }
 
-        if (!data) {
-          console.error("Database API returned a non-JSON response");
-          setDatabase((prev) => prev ?? createEmptyDatabase());
-          return;
-        }
-
-        // Check if the response has an error
-        if (data.error) {
-          console.error("Database API error:", data.error);
-          setDatabase((prev) => prev ?? createEmptyDatabase());
-          return;
-        }
-
-        // Validate that the data has the expected structure
-        if (data && data.tasks && data.projects && data.organizations) {
+        // outcome === "ok": valid structure (collections may still be empty).
+        {
           if (includeInboxItems) {
             setHasLoadedInboxItems(true);
           }
+          if (isCorePass) setCoreLoadStatus("loaded");
 
           setDatabase((previous) => {
             const mergedRaw = mergeDatabasePayload(previous, data, {
@@ -1359,13 +1384,10 @@ export default function ViewPage({
               data.users[0].animationsEnabled ?? true,
             );
           }
-        } else {
-          console.error("Invalid database structure:", data);
-          setDatabase((prev) => prev ?? createEmptyDatabase());
         }
       } catch (error) {
         console.error("Error fetching database:", error);
-        setDatabase((prev) => prev ?? createEmptyDatabase());
+        if (isCorePass) setCoreLoadStatus("error");
       } finally {
         window.clearTimeout(timeoutId);
         if (isBackgroundRefresh) {
@@ -1374,6 +1396,53 @@ export default function ViewPage({
       }
     },
     [router, user?.id, view],
+  );
+
+  // Per-project fast prefetch (F1): load ONLY the viewed project's tasks,
+  // sections and goals so the body paints without waiting on the monolithic
+  // whole-workspace read. The result is UNIONED into databaseState (partial
+  // merge), so it never evicts other projects' tasks — the sidebar's
+  // all-project counts stay intact. Best-effort: the monolithic fetchData owns
+  // the error/retry surface, so a failed/aborted prefetch is swallowed.
+  const fetchProjectScoped = useCallback(
+    async (projectId: string) => {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
+      try {
+        const response = await fetch(`/api/projects/${projectId}/view`, {
+          credentials: "include",
+          signal: controller.signal,
+        });
+        const contentType = response.headers.get("content-type") || "";
+        const data = contentType.includes("application/json")
+          ? await response.json()
+          : null;
+        if (!response.ok || !data || data.error || !Array.isArray(data.tasks)) {
+          return;
+        }
+
+        // Shape-safe scoped Database: a stable empty base with only this
+        // project's collections filled. The partial union keeps every other
+        // collection (projects, orgs, other projects' tasks) from `previous`.
+        const scoped: Database = {
+          ...(emptyDatabaseRef.current as Database),
+          tasks: data.tasks,
+          sections: Array.isArray(data.sections) ? data.sections : [],
+          goals: Array.isArray(data.goals) ? data.goals : [],
+        };
+        setDatabase((previous) =>
+          mergeDatabasePayload(previous, scoped, { partial: true }),
+        );
+        // Enough to paint the project body; clear the skeleton now while the
+        // monolithic load reconciles behind it.
+        setCoreLoadStatus("loaded");
+      } catch (error) {
+        console.warn("Project-scoped prefetch failed:", error);
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    },
+    [],
   );
 
   useEffect(() => {
@@ -1411,6 +1480,16 @@ export default function ViewPage({
       setCachedProjectHeader(null);
     }
 
+    // Per-project fast prefetch (F1), fired CONCURRENTLY with the monolithic
+    // reads below so the project body paints without waiting on the whole
+    // workspace load.
+    if (view.startsWith("project-")) {
+      const scopedProjectId = view.replace("project-", "");
+      if (scopedProjectId) {
+        void fetchProjectScoped(scopedProjectId);
+      }
+    }
+
     // Two reads: a light core one (no email) that clears the shell skeletons
     // fast, and the heavier email/inbox one. They are fired CONCURRENTLY, not
     // chained — the email pass used to wait on the core pass, so the user sat
@@ -1420,7 +1499,7 @@ export default function ViewPage({
     // returns first paints and the other fills in behind it.
     void fetchData({ includeEmailData: false, includeInboxItems: false });
     void fetchData({ includeEmailData: true, includeInboxItems: true });
-  }, [fetchData, user?.id, view, chromeOnly]);
+  }, [fetchData, fetchProjectScoped, user?.id, view, chromeOnly]);
 
   // Refresh the in-memory database whenever something changes the data outside
   // the normal render flow — the AI assistant (focusforge:data-changed) and the
@@ -2039,50 +2118,10 @@ export default function ViewPage({
   };
 
   // Deep links: ?task=<id> opens the task's modal, ?goal=<id> scrolls to and
-  // briefly highlights the goal group. Consumed once per page load, after the
-  // database has hydrated (goal anchors render with the data).
+  // briefly highlights the goal group. The ref is declared here but the effect
+  // that consumes it lives AFTER projectViewData (below) so its dep array can
+  // re-run when the project's goal/task nodes mount.
   const consumedDeepLinkRef = useRef(false);
-  useEffect(() => {
-    if (consumedDeepLinkRef.current || isDataLoading) return;
-    const taskId = searchParams.get("task");
-    const goalId = searchParams.get("goal");
-    if (!taskId && !goalId) return;
-    consumedDeepLinkRef.current = true;
-    if (taskId) {
-      const task = database.tasks.find((t) => t.id === taskId);
-      if (task) {
-        setEditingTask(task);
-        setShowEditTask(true);
-      }
-    }
-    if (goalId) {
-      // Goal groups mount a beat after hydration; retry briefly.
-      let attempts = 0;
-      const tryScroll = () => {
-        const el = document.querySelector<HTMLElement>(
-          `[data-goal-id="${CSS.escape(goalId)}"]`,
-        );
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
-          el.classList.add(
-            "ring-2",
-            "ring-[rgb(var(--theme-primary-rgb))]",
-          );
-          setTimeout(
-            () =>
-              el.classList.remove(
-                "ring-2",
-                "ring-[rgb(var(--theme-primary-rgb))]",
-              ),
-            2500,
-          );
-        } else if (attempts++ < 20) {
-          setTimeout(tryScroll, 150);
-        }
-      };
-      tryScroll();
-    }
-  }, [isDataLoading, searchParams, database.tasks]);
 
   // Persist a drag-created dependency edge: the source task becomes blocked by
   // the target (source.dependsOn gains targetId). Optimistically patches the
@@ -4460,6 +4499,69 @@ export default function ViewPage({
       rollupProgress,
     };
   }, [database, view]);
+
+  // Deep-link resolution (declared after projectViewData so its deps can
+  // include the project's goal/task collections). Runs only once real data is
+  // present (never while loading or after a failed load), and marks the link
+  // consumed ONLY after a successful resolution — so a payload that arrives
+  // after the first attempt still gets to resolve it.
+  useEffect(() => {
+    if (consumedDeepLinkRef.current || isDataLoading || loadFailed) return;
+    const taskId = searchParams.get("task");
+    const goalId = searchParams.get("goal");
+    if (!taskId && !goalId) return;
+
+    if (taskId) {
+      const task = database.tasks.find((t) => t.id === taskId);
+      if (task) {
+        setEditingTask(task);
+        setShowEditTask(true);
+        // Task-only deep link: resolved as soon as the task is found+opened.
+        if (!goalId) consumedDeepLinkRef.current = true;
+      }
+      // Not found yet: leave unconsumed so a later payload re-runs this.
+    }
+
+    if (goalId) {
+      // Goal groups mount a beat after hydration; retry briefly within the tick.
+      let attempts = 0;
+      let cancelled = false;
+      const tryScroll = () => {
+        if (cancelled || consumedDeepLinkRef.current) return;
+        const el = document.querySelector<HTMLElement>(
+          `[data-goal-id="${CSS.escape(goalId)}"]`,
+        );
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+          el.classList.add("ring-2", "ring-[rgb(var(--theme-primary-rgb))]");
+          setTimeout(
+            () =>
+              el.classList.remove(
+                "ring-2",
+                "ring-[rgb(var(--theme-primary-rgb))]",
+              ),
+            2500,
+          );
+          // Resolved: goal found + highlighted (task, if any, opened above).
+          consumedDeepLinkRef.current = true;
+        } else if (attempts++ < 20) {
+          setTimeout(tryScroll, 150);
+        }
+        // Exhausted without finding it: stay unconsumed for a later re-run.
+      };
+      tryScroll();
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [
+    isDataLoading,
+    loadFailed,
+    searchParams,
+    database.tasks,
+    projectViewData?.projectGoals,
+    projectViewData?.projectTasks,
+  ]);
 
   const blockedTaskIds = useMemo(
     () => (database ? getBlockedTaskIds(database.tasks) : new Set<string>()),
@@ -7493,6 +7595,32 @@ export default function ViewPage({
                       ]}
                     />
                   </div>
+                ) : loadFailed ? (
+                  <div className="mx-auto w-full max-w-[1000px]">
+                    <div className="flex flex-col items-center gap-4 rounded-xl border border-zinc-800 bg-zinc-900/50 py-12 text-center">
+                      <p className="max-w-md text-sm text-zinc-400">
+                        We couldn&apos;t load this project&apos;s tasks. This is
+                        usually a temporary network or server hiccup.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void fetchData({
+                            includeEmailData: false,
+                            includeInboxItems: false,
+                          });
+                          void fetchData({
+                            includeEmailData: true,
+                            includeInboxItems: true,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg btn-theme-primary px-4 py-2 text-sm text-white transition-all"
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                        Retry
+                      </button>
+                    </div>
+                  </div>
                 ) : projectSectionLayout === "list" ? (
                   <div className="mx-auto w-full max-w-[1000px]">
                     {/* Every supply already on hand for this project, in a
@@ -7864,7 +7992,11 @@ export default function ViewPage({
                       );
                     })()}
 
-                    {visibleUnassignedTasks.length === 0 &&
+                    {/* Genuine/filtered empty only once a load has actually
+                        succeeded (or real data is present) — never as a side
+                        effect of still-loading or failed state. */}
+                    {(coreLoadStatus === "loaded" || databaseState !== null) &&
+                      visibleUnassignedTasks.length === 0 &&
                       visibleProjectSections.length === 0 &&
                       (goalsBySectionId.get(null) || []).length === 0 && (
                         <div className="text-center py-8 text-zinc-500">
