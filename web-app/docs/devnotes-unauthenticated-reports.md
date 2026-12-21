@@ -36,6 +36,10 @@ A flagged task cannot be marked completed by anyone until a human clears the fla
 - `PUT /api/tasks/:id` -> HTTP 409 `{code: ...}`
 - MCP `update_task` / `set_status` -> `isError` result `unauthenticated_report_requires_review: ...`
 - in-app AI agent `completeTask` -> refused
+- public share link `PATCH /api/share/:token/tasks/:taskId` -> HTTP 409 (`code`); a share-link holder is never a human reviewer, and it bypasses the adapter, so it has its own guard
+- legacy `PUT /api/sync/tasks/:id`, `POST /api/sync/tasks/:id/complete`, `POST /api/sync/bulk` (update) -> 409 / per-op error; also refuse any body that touches `devnotes_meta` on a flagged task
+
+All guards fail closed: if the stored meta cannot be read (error or missing row) while a guarded change is requested, the write is refused.
 
 ## Clearing the flag (human only)
 
@@ -49,4 +53,4 @@ A flagged task cannot be marked completed by anyone until a human clears the fla
 - VarCentral (`app/devnotes.js` vendored widget): show reports from unauthenticated submitters in a distinct color (suggest the badge palette: orange `#fdba74` on `rgba(249,115,22,.15)`, border `rgba(249,115,22,.5)`); send the header above.
 - Workstream E: Turnstile / rate limit / sanitize, and sending the header.
 - Client-report page badge (`lib/client-report/render.ts`): deferred, owned by another session.
-- Not guarded: legacy `/api/sync/tasks/*` and `/api/sync/bulk` (camelCase legacy schema writes); no DB-level trigger (a migration was out of scope).
+- No DB-level trigger (a migration was out of scope); any new write path that bypasses `SupabaseAdapter.updateTask` must call `isTaskWriteBlocked`.

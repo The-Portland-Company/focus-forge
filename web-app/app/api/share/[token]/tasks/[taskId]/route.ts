@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminClient } from "@/lib/supabase/admin";
+import {
+  COMPLETION_BLOCKED_CODE,
+  COMPLETION_BLOCKED_MESSAGE,
+  isTaskWriteBlocked,
+} from "@/lib/devnotes-unauth";
 import { authorizeShareWrite } from "@/lib/share-write-guard";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +48,20 @@ export async function PATCH(
     // The project_id filter is what confines this link to its own project: a
     // task id from any other project simply matches no row.
     const admin = getAdminClient();
+
+    // A public share holder is never a human reviewer: it must not complete a
+    // "User Reported — Unauthenticated" task (fail closed on lookup errors).
+    if (
+      await isTaskWriteBlocked(admin, taskId, {
+        completing: updates.completed === true,
+      })
+    ) {
+      return NextResponse.json(
+        { error: COMPLETION_BLOCKED_MESSAGE, code: COMPLETION_BLOCKED_CODE },
+        { status: 409 },
+      );
+    }
+
     const { data, error } = await admin
       .from("tasks")
       .update(updates)

@@ -10,6 +10,7 @@ import {
   encodeDevnotesMeta,
   isCompletionBlockedError,
   isHumanActor,
+  isTaskWriteBlocked,
   reconcileMetaOnUpdate,
   stampUnauthenticated,
   UnauthenticatedCompletionBlockedError,
@@ -259,4 +260,80 @@ test("adapter.updateTask: cannot clear via meta; human clear then completion suc
 
   await adapter.updateTask("t1", { completed: true });
   assert.equal(store.completed, true);
+});
+
+// ---- fail-closed + share-link / legacy sync guard ----
+
+const lookupClient = (result: { data?: any; error?: any } | "throw") => ({
+  from: () => ({
+    select: () => ({
+      eq: () => ({
+        maybeSingle: async () => {
+          if (result === "throw") throw new Error("boom");
+          return { data: result.data ?? null, error: result.error ?? null };
+        },
+      }),
+    }),
+  }),
+});
+
+test("isTaskWriteBlocked (share link / sync): flagged completion is blocked", async () => {
+  const flagged = lookupClient({ data: { devnotes_meta: tok({ unauthenticated: true }) } });
+  assert.equal(await isTaskWriteBlocked(flagged, "t", { completing: true }), true);
+  // un-completing / renaming a flagged task is allowed
+  assert.equal(await isTaskWriteBlocked(flagged, "t", { completing: false }), false);
+  // changing the meta of a flagged task (could clear the flag) is blocked
+  assert.equal(await isTaskWriteBlocked(flagged, "t", { completing: false, touchesMeta: true }), true);
+  const clean = lookupClient({ data: { devnotes_meta: tok({ creator_email: "a@b.co" }) } });
+  assert.equal(await isTaskWriteBlocked(clean, "t", { completing: true }), false);
+  assert.equal(await isTaskWriteBlocked(lookupClient({ data: { devnotes_meta: null } }), "t", { completing: true }), false);
+});
+
+test("isTaskWriteBlocked fails closed on lookup error, throw, or missing row", async () => {
+  assert.equal(await isTaskWriteBlocked(lookupClient({ error: { message: "x" } }), "t", { completing: true }), true);
+  assert.equal(await isTaskWriteBlocked(lookupClient("throw"), "t", { completing: true }), true);
+  assert.equal(await isTaskWriteBlocked(lookupClient({ data: null }), "t", { completing: true }), true);
+});
+
+test("adapter.updateTask fails closed when the meta lookup errors or finds no row", async () => {
+  const errClient = {
+    writes: [] as any[],
+    from() {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        update: (p: any) => {
+          errClient.writes.push(p);
+          return chain;
+        },
+        maybeSingle: async () => ({ data: null, error: { message: "db down" } }),
+        then: (r: any) => r({ data: null, error: null }),
+      };
+      return chain;
+    },
+  };
+  await assert.rejects(
+    () => new TestAdapter(errClient, "u1").updateTask("t1", { completed: true }),
+    (e: unknown) => isCompletionBlockedError(e),
+  );
+  assert.equal(errClient.writes.length, 0);
+
+  const noRowClient: any = {
+    writes: [],
+    from() {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        update: (p: any) => (noRowClient.writes.push(p), chain),
+        maybeSingle: async () => ({ data: null, error: null }),
+        then: (r: any) => r({ data: null, error: null }),
+      };
+      return chain;
+    },
+  };
+  await assert.rejects(
+    () => new TestAdapter(noRowClient, "u1").updateTask("t1", { completed: true }),
+    (e: unknown) => isCompletionBlockedError(e),
+  );
+  assert.equal(noRowClient.writes.length, 0);
 });

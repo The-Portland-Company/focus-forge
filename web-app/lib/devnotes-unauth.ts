@@ -176,3 +176,29 @@ export function isCompletionBlockedError(
       (error as { code?: unknown }).code === COMPLETION_BLOCKED_CODE)
   );
 }
+
+/**
+ * Fail-closed guard for write paths that bypass the task adapter (share links,
+ * legacy /api/sync). Looks up the stored meta with the given client and
+ * returns true (blocked) when the write would complete a flagged task, would
+ * touch its meta (`touchesMeta`, which could clear the flag), or when the
+ * lookup itself errors or finds no row while a guarded change is requested.
+ */
+export async function isTaskWriteBlocked(
+  client: any,
+  taskId: string,
+  change: { completing: boolean; touchesMeta?: boolean },
+): Promise<boolean> {
+  if (!change.completing && !change.touchesMeta) return false;
+  try {
+    const { data, error } = await client
+      .from("tasks")
+      .select("devnotes_meta")
+      .eq("id", taskId)
+      .maybeSingle();
+    if (error || !data) return true;
+    return isUnauthenticatedMeta(data.devnotes_meta);
+  } catch {
+    return true;
+  }
+}

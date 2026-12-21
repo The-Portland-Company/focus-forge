@@ -1722,11 +1722,16 @@ export class SupabaseAdapter implements DatabaseAdapter {
       taskData.devnotes_meta !== undefined ||
       opts?.clearUnauthenticatedBy
     ) {
-      const { data: metaRow } = await supabase
+      const { data: metaRow, error: metaError } = await supabase
         .from("tasks")
         .select("devnotes_meta")
         .eq("id", id)
         .maybeSingle();
+      // Fail closed: if the stored flag cannot be read (error, or no row while
+      // completing), refuse rather than let a flagged task through.
+      if (metaError || (!metaRow && taskData.completed === true)) {
+        throw new UnauthenticatedCompletionBlockedError();
+      }
       const storedMeta: string | null = metaRow?.devnotes_meta ?? null;
       if (
         completionBlocked({
