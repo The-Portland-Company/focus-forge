@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { splitCause } from "./parse";
 import { formatShortDay, formatLaDateTime, formatPrettyDay, formatPrettyWhen, shortTaskId } from "./dates";
 import { MAX_PROOF_ITEMS, type ProofExtra, type ProofSource, type ProofVideo } from "./proof";
 import { findHighlights, type HighlightRange } from "./highlight";
@@ -236,6 +237,7 @@ mark{background:var(--mark);color:var(--foreground);box-shadow:0 0 0 2px var(--a
 .plk svg{width:1.1rem;height:1.1rem;flex:none}
 .panes{display:grid;grid-template-columns:minmax(0,1fr);overflow:auto;min-height:0;overscroll-behavior:contain}
 .panes>div{min-width:0;padding:1rem 1.25rem}
+.panes .left .cause{margin:.9rem 0 0;font-size:.9rem;white-space:pre-wrap;overflow-wrap:anywhere}
 .panes .left{background:var(--background)}
 .panes .right{border-top:1px solid var(--border)}
 .dpill{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:0 0 .9rem}
@@ -313,6 +315,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .mappr button:focus-visible,.mappr .st:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .mappr button[aria-pressed="true"],.mappr .st.on{background:var(--done);border-color:var(--done-edge);color:var(--done-edge)}
 .mappr svg{width:1.1rem;height:1.1rem}
+.mappr .tpcl{display:block;width:1.3rem;height:1.3rem;border-radius:50%;background:#fff;object-fit:contain}
 .mappr [aria-pressed="true"] svg,.mappr .st.on svg{fill:currentColor;fill-opacity:.2}
 .mappr .spin{display:none;position:absolute;inset:0;margin:auto;width:.9rem;height:.9rem;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:appr-spin .7s linear infinite}
 .mappr button:active .spin,.mappr button:focus:not(:focus-visible) .spin{display:block}
@@ -747,6 +750,9 @@ function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | n
     items.length > 1
       ? `<div class="chips">${items.map((it, i) => `<a class="${i === current ? "on" : ""}" href="${escapeHtml(doneHref(task, i))}"${i === current ? ' aria-current="true"' : ""}>${i + 1}. ${escapeHtml(itemLabel(it, i))}${itemSource(it) === "agent-swarm" ? ` ${swarmBadge()}` : ""}</a>`).join("")}</div>`
       : "";
+  const cause = task.cause ?? splitCause(task.proof).cause;
+  const proofRest = splitCause(task.proof).rest;
+  const causeBadge = cause ? `<div class="did cause"><strong>Cause</strong> ${text(cause)}</div>` : "";
   const player = items.length > 0 ? proofPane(task, items[current], current, dups) : `<p class="empty">No proof video was attached to this request.</p>`;
   // Done is shown by the green Completed date; any other status keeps its pill (and bar).
   const statusLine =
@@ -759,11 +765,11 @@ function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | n
     `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
     `<div class="sheet wide"><div class="head"><div class="hmain"><h2 class="dh" id="${id}-t">${DONE_ICON}What was done</h2>` +
     `<p class="subj">${idCopy(task, num)}<a class="plk" href="${escapeHtml(doneHref(task, picked ?? undefined))}" aria-label="${escapeHtml(`Link to this item: ${rest}`)}" title="Link to this item">${FORGE_ICON}<span>${escapeHtml(rest)}</span></a></p>` +
-    (task.proof ? `<div class="did">${text(task.proof)}</div>` : "") +
+    (proofRest ? `<div class="did">${text(proofRest)}</div>` : "") +
     statusLine +
     datesRow(task) +
     `</div>${modalApprovals(task, appr)}<a class="close x" href="${back}" aria-label="Close" title="Close">${CLOSE_ICON}</a></div>` +
-    `<div class="panes"><div class="left">${card}</div>` +
+    `<div class="panes"><div class="left">${card}${causeBadge}</div>` +
     `<div class="right">${chooser}${player}</div>` +
     `</div></div></div>`
   );
@@ -822,8 +828,10 @@ function approvalCell(task: ReportTask, ctx: ApprCtx): string {
   return `<div class="cell appr"><span class="lab">Approvals</span>${controls}</div>`;
 }
 
-const TPC_ICON =
-  `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>`;
+const TPC_LOGO_PNG_B64 =
+  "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";
+/** The real The Portland Company mark (raster, inlined as a data: URI; CSP img-src allows data:). */
+const TPC_ICON = `<img class="ic tpcl" src="data:image/png;base64,${TPC_LOGO_PNG_B64}" alt="" width="20" height="20" decoding="async">`;
 const CLIENT_ICON =
   `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>`;
 

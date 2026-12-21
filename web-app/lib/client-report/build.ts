@@ -32,6 +32,8 @@ export interface ReportTask {
   completedAt?: string | null;
   clientWording: string | null;
   proof: string | null;
+  /** Root cause line, shown as a badge under the email card in the done modal. */
+  cause?: string | null;
   blocker: string | null;
   /** Anchor of the source email section this request links to, if any. */
   emailAnchor: string | null;
@@ -419,6 +421,7 @@ export function buildReport(input: {
       completedAt: t.completed && (!parsed.completedOn || laDay(t.completed_at) === parsed.completedOn) ? t.completed_at ?? null : null,
       clientWording: parsed.clientWording,
       proof: parsed.proof,
+      cause: parsed.cause,
       // A completed task never asks the client anything.
       blocker: t.completed ? null : parsed.blocker,
       emailAnchor,

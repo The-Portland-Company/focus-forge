@@ -158,7 +158,7 @@ test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosen
   assert.match(csp, new RegExp(`frame-src ${SSS_ORIGIN.replace(/\./g, "\\.")}(;|$)`));
   assert.equal((csp.match(/frame-src/g) ?? []).length, 1);
   assert.match(csp, /default-src 'none'/);
-  assert.match(csp, new RegExp(`img-src ${SSS_ORIGIN.replace(/\./g, "\\.")}(;|$)`));
+  assert.match(csp, new RegExp(`img-src ${SSS_ORIGIN.replace(/\./g, "\\.")} data:(;|$)`));
   assert.equal((csp.match(/img-src/g) ?? []).length, 1);
   assert.match(csp, /script-src 'none'/);
   assert.match(csp, /form-action 'self'/);

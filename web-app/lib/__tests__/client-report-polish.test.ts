@@ -203,3 +203,35 @@ test("done modal opens for a done task with a writeup but NO proof video; stale 
   assert.ok(REPORT_CSS.includes("body:has(:target) .modal.is-open:not(:target):not(:has(:target)){display:none}"));
   assert.ok(REPORT_CSS.includes("body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}"));
 });
+
+test("Cause line renders as a badge at the bottom of the LEFT pane (under the email card), not in the header", () => {
+  const mk = (extra: string) => strip(renderReportHtml(buildReport({
+    projectName: "P", scrub: false, now: new Date("2026-12-20T12:00:00Z"),
+    goals: [{ id: "g", name: "B", description: `Forge thread: ${T}` }],
+    tasks: [{ id: ID, name: "#1 X", completed: true, goal_id: "g", parent_id: null,
+      created_at: "2026-12-12T21:06:00Z", completed_at: "2026-12-13T21:06:00Z",
+      description: `REQUEST #1 (Dana, 2026-12-12)\nClient wording: "Display opening hours"\nSTATUS: Done. 100%.\nPROOF: Fixed the sharing.\n  Cause: one browser copy was shared by every club.\n${extra}` }],
+    emailMessages: [{ id: "m1", threadId: T, subject: "Notes", body: "Hi\n- Display opening hours", at: "2026-12-12T20:00:00Z", sender: "Dana Reed", provider: "gmail" }],
+  }), { done: "1" }));
+  const html = mk("");
+  const m = /<div class="modal is-open" id="done-task-1"[\s\S]*$/.exec(html)![0];
+  const head = m.slice(0, m.indexOf('<div class="panes">'));
+  assert.doesNotMatch(head, /one browser copy/);
+  assert.match(head, /<div class="did">Fixed the sharing\.<\/div>/);
+  const left = m.slice(m.indexOf('<div class="left">'), m.indexOf('<div class="right">'));
+  assert.match(left, /<div class="did cause"><strong>Cause<\/strong> one browser copy was shared by every club\.<\/div><\/div>$/);
+  assert.ok(left.indexOf('class="ecard"') < left.indexOf('class="did cause"'));
+  // no Cause line, no badge
+  const none = strip(renderReportHtml(report(), { done: "1" }));
+  assert.doesNotMatch(none, /did cause/);
+});
+
+test("TPC approval toggle uses the inline data-URI logo image; CSP img-src allows data:", async () => {
+  const html = strip(renderReportHtml(report(), { done: "1" }));
+  const head = html.slice(html.indexOf('<div class="mappr">'));
+  assert.match(head, /<img class="ic tpcl" src="data:image\/png;base64,[A-Za-z0-9+/=]{1000,}"/);
+  assert.ok(/data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(head)![1].length < 8000, "logo stays small");
+  const { REPORT_HEADERS } = await import("../client-report/headers");
+  assert.match(REPORT_HEADERS["Content-Security-Policy"], /img-src [^;]*data:/);
+  assert.match(REPORT_HEADERS["Content-Security-Policy"], /script-src 'none'/);
+});
