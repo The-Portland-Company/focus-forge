@@ -1,5 +1,5 @@
 import { loadClientReport } from "./build";
-import { renderReportHtml, parseOpenState, openQuery } from "./render";
+import { renderReportHtml, parseOpenState, openQuery, reportThemeFromPreset, type ReportTheme } from "./render";
 import { notFoundResponse } from "./not-found";
 import { REPORT_HEADERS } from "./headers";
 import { isWellFormedReportToken, resolveReportLink } from "./token";
@@ -71,14 +71,32 @@ export async function handleReportGet(request: Request, token: string, deps: Rep
       if (csrf) approve = { token, csrf };
     }
 
+    const theme = await viewerTheme(deps);
+
     void Promise.resolve(
       deps.admin.from("project_report_links").update({ last_viewed_at: now.toISOString() }).eq("id", link.id),
     ).catch(() => undefined);
 
-    return new Response(renderReportHtml(report, { proof: open.proof, ask: open.ask, done: open.done, approve }), { status: 200, headers: REPORT_HEADERS });
+    return new Response(renderReportHtml(report, { proof: open.proof, ask: open.ask, done: open.done, approve, theme }), { status: 200, headers: REPORT_HEADERS });
   } catch (error) {
     console.error("Client report failed:", error instanceof Error ? error.message : "unknown");
     return notFoundResponse({ status: 503 });
+  }
+}
+
+/**
+ * The signed-in viewer's pinned Forge theme (profiles.theme_preset, the same
+ * field the Settings picker writes), or null to follow the OS. Anonymous
+ * viewers and any lookup failure fall back to null; the page never fails on it.
+ */
+async function viewerTheme(deps: ReportDeps): Promise<ReportTheme | null> {
+  try {
+    const who = await deps.viewer();
+    if (!who?.userId) return null;
+    const { data } = await deps.admin.from("profiles").select("theme_preset").eq("id", who.userId).maybeSingle();
+    return reportThemeFromPreset(data?.theme_preset);
+  } catch {
+    return null;
   }
 }
 
