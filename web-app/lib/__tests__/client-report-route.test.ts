@@ -127,13 +127,16 @@ test("all task text is escaped and only https links are rendered, with safe rel"
   const html = renderReportHtml(REPORT);
   assert.ok(html.startsWith("<!DOCTYPE html>"));
   assert.doesNotMatch(html, /<script/i);
-  assert.doesNotMatch(html, /<img/i);
+  assert.doesNotMatch(html, /<img(?! class="ic tpcl" src="data:image\/png;base64,)/i); // only the inline TPC logo may be an <img>
   assert.doesNotMatch(html, /<b>x/);
   assert.match(html, /&lt;script&gt;/);
   const web = (html.match(/<a [^>]*>/g) ?? []).filter((a) => /href="https?:/.test(a));
-  assert.equal(web.length, 1);
-  assert.match(web[0], /href="https:\/\/example\.com\/a\?b=1&amp;c=2"/);
-  assert.match(web[0], /rel="noopener noreferrer nofollow"/);
+  // the same link may appear in the row and in the "What was done" modal header; no other web link may exist
+  assert.ok(web.length >= 1);
+  for (const w of web) {
+    assert.match(w, /href="https:\/\/example\.com\/a\?b=1&amp;c=2"/);
+    assert.match(w, /rel="noopener noreferrer nofollow"/);
+  }
   assert.doesNotMatch(html, /href="http:/);
   assert.doesNotMatch(html, /href="javascript:/);
   assert.doesNotMatch(html, /mail\.google\.com/);
@@ -142,7 +145,7 @@ test("all task text is escaped and only https links are rendered, with safe rel"
   assert.match(html, /Waiting on you/);
   assert.match(html, /The Portland Company/);
   assert.doesNotMatch(html, /<script|<link|<iframe|<form/i);
-  assert.doesNotMatch(html, /<b>Notes|<img/i);
+  assert.doesNotMatch(html, /<b>Notes|<img(?! class="ic tpcl" src="data:image\/png;base64,)/i);
   assert.doesNotMatch(html, /\sstyle="/i); // CSP forbids inline style attributes
 });
 
@@ -254,7 +257,7 @@ test("route passes the link creator and the app access check into the report loa
 test("dates column: three dates in short format, dash when missing, request date not in the asked label", () => {
   const html = renderReportHtml(REPORT);
   assert.match(html, /<dt>Requested<\/dt><dd>Dec\. 12th, 2026<\/dd>/);
-  assert.match(html, /<dt>Task created<\/dt><dd>Dec\. 13th, 2026<\/dd>/);
+  assert.match(html, /<dt>Created<\/dt><dd>Dec\. 13th, 2026<\/dd>/);
   assert.match(html, /<dt>Completed<\/dt><dd>Dec\. 14th, 2026<\/dd>/);
   // second fixture task has no dates at all: three dashes
   assert.equal((html.match(/<dd>&mdash;<\/dd>/g) ?? []).length, 3);

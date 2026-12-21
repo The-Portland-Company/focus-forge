@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { splitCause } from "./parse";
 import { formatShortDay, formatLaDateTime, formatPrettyDay, formatPrettyWhen, shortTaskId } from "./dates";
 import { MAX_PROOF_ITEMS, type ProofExtra, type ProofSource, type ProofVideo } from "./proof";
 import { findHighlights, type HighlightRange } from "./highlight";
@@ -194,7 +195,7 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 .modal:has(:target){display:flex}
 body:has(.modal:target),body:has(.modal.is-open){overflow:hidden}
 body:has(.modal :target){overflow:hidden}
-body:has(.task:target,.email:target) .modal.is-open{display:none}
+body:has(:target) .modal.is-open:not(:target):not(:has(:target)){display:none}
 body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .modal .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.72)}
 .modal .sheet{position:relative;display:flex;flex-direction:column;width:100%;max-width:44rem;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 20px 60px var(--sh-lg)}
@@ -211,11 +212,22 @@ body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .listed{margin:1.25rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
 mark{background:var(--mark);color:var(--foreground);box-shadow:0 0 0 2px var(--ask-edge);border-radius:3px;scroll-margin-top:4rem}
 .jump,.lti{display:inline-block;margin:.4rem .6rem 0 0;font-size:.85rem}
-.modal .sheet.wide{width:min(100%,72rem);max-width:100%;min-width:min(100%,22rem);min-height:min(100%,18rem);resize:both;overflow:auto}
+.modal .sheet.wide{width:min(100%,72rem);max-width:100%;min-width:min(100%,22rem);height:auto;min-height:min(100%,8rem);resize:both;overflow:auto}
 .modal .head h2.dh{display:flex;align-items:center;gap:.5rem}
 .modal .head h2.dh svg{width:1.25rem;height:1.25rem;flex:none;color:var(--muted-foreground)}
 .modal .head .hmain{min-width:0;flex:1}
 .modal .head .subj{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.35rem 0 0;font-weight:600}
+.idw{position:relative;display:inline-block}
+.idw .tip,.jt .tip{position:absolute;left:0;top:calc(100% + .3rem);z-index:6;width:max-content;max-width:min(22rem,calc(100vw - 3rem));padding:.4rem .6rem;border-radius:var(--radius);background:var(--background);color:var(--foreground);border:1px solid var(--border);font-size:.78rem;line-height:1.35;font-weight:500;overflow-wrap:anywhere;box-shadow:0 4px 14px var(--sh-tip);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .12s}
+.idw .tip::before{content:"";position:absolute;left:0;right:0;top:-.4rem;height:.4rem}
+.idw .idtip{pointer-events:auto;user-select:all;-webkit-user-select:all}
+.idw:hover .tip,.idw:focus-within .tip,.jt:hover .tip,.jt:focus-within .tip{visibility:visible;opacity:1}
+.jt{position:relative;display:inline-block;flex:none}
+.jmp{display:inline-flex;align-items:center;justify-content:center;width:1.9rem;height:1.9rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--muted);color:var(--muted-foreground)}
+.jmp:hover{border-color:var(--accent);color:var(--foreground)}
+.jmp svg{width:1.1rem;height:1.1rem}
+.modal .head .jrow{display:flex;align-items:flex-start;gap:.6rem}
+.modal .head .jrow h2{flex:1}
 .idc{cursor:pointer;user-select:all;-webkit-user-select:all}
 .idc:hover{border-color:var(--accent);color:var(--foreground)}
 .idc:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -225,6 +237,7 @@ mark{background:var(--mark);color:var(--foreground);box-shadow:0 0 0 2px var(--a
 .plk svg{width:1.1rem;height:1.1rem;flex:none}
 .panes{display:grid;grid-template-columns:minmax(0,1fr);overflow:auto;min-height:0;overscroll-behavior:contain}
 .panes>div{min-width:0;padding:1rem 1.25rem}
+.panes .left .cause{margin:.9rem 0 0;font-size:.9rem;white-space:pre-wrap;overflow-wrap:anywhere}
 .panes .left{background:var(--background)}
 .panes .right{border-top:1px solid var(--border)}
 .dpill{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:0 0 .9rem}
@@ -274,7 +287,6 @@ a.ecard:focus-visible{outline:2px solid var(--elink);outline-offset:2px}
 .pvp .open{display:inline-block;margin:.35rem 0 0;font-size:.85rem}
 .pvp .steps:first-child{margin-top:0}
 @media (min-width:48rem){
-.modal .sheet.wide{height:calc(100dvh - 2rem)}
 .panes{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);overflow:hidden;flex:1}
 .panes>div{overflow:auto;overscroll-behavior:contain}
 .panes .right{border-top:0;border-left:1px solid var(--border)}
@@ -303,6 +315,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .mappr button:focus-visible,.mappr .st:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .mappr button[aria-pressed="true"],.mappr .st.on{background:var(--done);border-color:var(--done-edge);color:var(--done-edge)}
 .mappr svg{width:1.1rem;height:1.1rem}
+.mappr .tpcl{display:block;width:1.3rem;height:1.3rem;border-radius:50%;background:#fff;object-fit:contain}
 .mappr [aria-pressed="true"] svg,.mappr .st.on svg{fill:currentColor;fill-opacity:.2}
 .mappr .spin{display:none;position:absolute;inset:0;margin:auto;width:.9rem;height:.9rem;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:appr-spin .7s linear infinite}
 .mappr button:active .spin,.mappr button:focus:not(:focus-visible) .spin{display:block}
@@ -321,6 +334,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) 11.5rem 10.5rem;align-items:start;gap:1rem}
 .has-need .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr) 10.5rem}
 .task>.cell.pillcell{padding-top:.1rem}
+.appr .tip{left:auto;right:0}
 }
 @media print{
 :root,html[data-theme]{${LIGHT_TOKENS};--background:#fff}
@@ -423,6 +437,18 @@ function markIdFor(task: ReportTask, prefix: "mk" | "dmk" = "mk"): (n: number) =
   return (n) => (n === 0 ? base : `${base}-${n + 1}`);
 }
 
+const JUMP_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>';
+
+/** Icon-only jump link (to the highlighted request) with a CSS-only tooltip; no script. */
+function jumpIcon(mark: string, show: boolean): string {
+  if (!show) return "";
+  return (
+    `<span class="jt"><a class="jmp" href="#${mark}" aria-label="Jump to the report's highlighted request." aria-describedby="${mark}-jt">${JUMP_ICON}</a>` +
+    `<span class="tip" role="tooltip" id="${mark}-jt">Jump to the report&#39;s highlighted request.</span></span>`
+  );
+}
+
 function renderModal(task: ReportTask, email: ReportEmail, doneFrag: string | null, open: boolean): string {
   const id = modalId(task);
   const back = closeHref(task);
@@ -432,9 +458,8 @@ function renderModal(task: ReportTask, email: ReportEmail, doneFrag: string | nu
   return (
     `<div class="modal${open ? " is-open" : ""}" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-t">` +
     `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
-    `<div class="sheet"><div class="head"><div><h2 id="${id}-t">${escapeHtml(email.subject)}</h2>` +
+    `<div class="sheet"><div class="head"><div><div class="jrow">${jumpIcon(markId(0), ranges.length > 0)}<h2 id="${id}-t">${escapeHtml(email.subject)}</h2></div>` +
     `<p class="meta">${escapeHtml(email.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
-    (ranges.length > 0 ? `<a class="jump" href="#${markId(0)}">Jump to your request</a>` : "") +
     (doneFrag !== null ? ` <a class="jump" href="${escapeHtml(doneHref(task, 0, doneFrag))}">See what was done</a>` : "") +
     ` ${linkToThis(askHref(task))}` +
     `</div><a class="close" href="${back}">Close</a></div>` +
@@ -451,6 +476,11 @@ const MAX_MODAL_BYTES = 1_500_000;
 /** Total bytes of full-email transcripts allowed across all "What was done" modals. */
 const MAX_DONE_TRANSCRIPT_BYTES = 400_000;
 
+/** A request gets a "What was done" modal when it has a done writeup OR proof items (the video is optional). */
+function hasDone(task: ReportTask): boolean {
+  return !!task.proof?.trim() || proofItems(task).length > 0;
+}
+
 function doneModalId(task: ReportTask): string {
   return `done-${anchorId(task.anchor)}`;
 }
@@ -459,12 +489,12 @@ function whenCell(at: string | null | undefined, on: string | null): string {
   return escapeHtml(formatPrettyWhen(at, on)) || "&mdash;";
 }
 
-/** Requested / Task created / Completed as a list-row column. */
+/** Requested / Created / Completed as a list-row column. */
 function datesDl(task: ReportTask): string {
   return (
     `<dl class="dates">` +
     `<div><dt>Requested</dt><dd>${whenCell(task.requestedAt, task.requestedOn)}</dd></div>` +
-    `<div><dt>Task created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
+    `<div><dt>Created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
     `<div><dt>Completed</dt><dd>${whenCell(task.completedAt, task.completedOn)}</dd></div></dl>`
   );
 }
@@ -475,7 +505,7 @@ function datesRow(task: ReportTask): string {
   return (
     `<dl class="dates hrow">` +
     `<div><dt>Requested</dt><dd>${whenCell(task.requestedAt, task.requestedOn)}</dd></div>` +
-    `<div><dt>Task created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
+    `<div><dt>Created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
     `<div><dt>Completed</dt><dd>${done ? `<span class="pill s-done">${escapeHtml(done)}</span>` : "&mdash;"}</dd></div></dl>`
   );
 }
@@ -572,16 +602,19 @@ function idBadge(task: ReportTask, fallback: string): string {
 }
 
 /**
- * Task id for the done modal header, left of the title. No script is allowed (CSP
+ * Task id for the done modal header: only a "#" shows, left of the title; the full Forge id is in a
+ * CSS-only tooltip (hover / focus-within). No script is allowed (CSP
  * script-src 'none'), so a one-click clipboard copy is impossible: the id is
  * user-select:all, so one click selects all of it and Cmd/Ctrl-C copies it.
  */
-function idCopy(task: ReportTask, fallback: string): string {
-  const short = shortTaskId(task.id);
-  const label = short ? `#${short}` : fallback;
-  return label
-    ? `<span class="idb idc" tabindex="0" title="Copy ID">${escapeHtml(label)}</span><span class="sr">Click the ID to select it, then copy it.</span>`
-    : "";
+function idCopy(task: ReportTask, _fallback: string): string {
+  const full = typeof task.id === "string" ? task.id.trim() : "";
+  if (!full) return "";
+  const tid = `tip-id-${anchorId(task.anchor)}`;
+  return (
+    `<span class="idw ctl"><span class="idb idc" tabindex="0" aria-label="Task ID" aria-describedby="${tid}">#</span>` +
+    `<span class="tip idtip" role="tooltip" id="${tid}">${escapeHtml(full)}</span></span>`
+  );
 }
 
 const FORGE_ICON =
@@ -717,7 +750,10 @@ function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | n
     items.length > 1
       ? `<div class="chips">${items.map((it, i) => `<a class="${i === current ? "on" : ""}" href="${escapeHtml(doneHref(task, i))}"${i === current ? ' aria-current="true"' : ""}>${i + 1}. ${escapeHtml(itemLabel(it, i))}${itemSource(it) === "agent-swarm" ? ` ${swarmBadge()}` : ""}</a>`).join("")}</div>`
       : "";
-  const player = proofPane(task, items[current], current, dups);
+  const cause = task.cause ?? splitCause(task.proof).cause;
+  const proofRest = splitCause(task.proof).rest;
+  const causeBadge = cause ? `<div class="did cause"><strong>Cause</strong> ${text(cause)}</div>` : "";
+  const player = items.length > 0 ? proofPane(task, items[current], current, dups) : `<p class="empty">No proof video was attached to this request.</p>`;
   // Done is shown by the green Completed date; any other status keeps its pill (and bar).
   const statusLine =
     task.status === "done"
@@ -729,11 +765,11 @@ function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | n
     `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
     `<div class="sheet wide"><div class="head"><div class="hmain"><h2 class="dh" id="${id}-t">${DONE_ICON}What was done</h2>` +
     `<p class="subj">${idCopy(task, num)}<a class="plk" href="${escapeHtml(doneHref(task, picked ?? undefined))}" aria-label="${escapeHtml(`Link to this item: ${rest}`)}" title="Link to this item">${FORGE_ICON}<span>${escapeHtml(rest)}</span></a></p>` +
-    (task.proof ? `<div class="did">${text(task.proof)}</div>` : "") +
+    (proofRest ? `<div class="did">${text(proofRest)}</div>` : "") +
     statusLine +
     datesRow(task) +
     `</div>${modalApprovals(task, appr)}<a class="close x" href="${back}" aria-label="Close" title="Close">${CLOSE_ICON}</a></div>` +
-    `<div class="panes"><div class="left">${card}</div>` +
+    `<div class="panes"><div class="left">${card}${causeBadge}</div>` +
     `<div class="right">${chooser}${player}</div>` +
     `</div></div></div>`
   );
@@ -792,8 +828,10 @@ function approvalCell(task: ReportTask, ctx: ApprCtx): string {
   return `<div class="cell appr"><span class="lab">Approvals</span>${controls}</div>`;
 }
 
-const TPC_ICON =
-  `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>`;
+const TPC_LOGO_PNG_B64 =
+  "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";
+/** The real The Portland Company mark (raster, inlined as a data: URI; CSP img-src allows data:). */
+const TPC_ICON = `<img class="ic tpcl" src="data:image/png;base64,${TPC_LOGO_PNG_B64}" alt="" width="20" height="20" decoding="async">`;
 const CLIENT_ICON =
   `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>`;
 
@@ -847,9 +885,9 @@ function item(task: ReportTask, o: ItemOpts): string {
   const askedCell = task.clientWording
     ? `<div class="cell"><span class="lab">${askedLabel}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
     : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
-  // With proof videos "What was done" opens the two-pane modal; without, it is a plain self link.
+  // Any request with a done writeup or proof opens the two-pane modal (the video is optional).
   const doneLabel = o.doneModal
-    ? `<a href="${o.doneFrag || `#${doneModalId(task)}`}" aria-haspopup="dialog">What was done</a> (see proof)`
+    ? `<a href="${o.doneFrag || `#${doneModalId(task)}`}" aria-haspopup="dialog">What was done</a>${proofItems(task).length > 0 ? " (see proof)" : ""}`
     : `<a href="#${a}">What was done</a>`;
   const didCell = task.proof
     ? `<div class="cell"><span class="lab">${doneLabel}</span><div class="did">${text(task.proof)}</div></div>`
@@ -917,7 +955,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
   for (const g of report.groups) {
     for (const t of g.tasks) {
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
-      if (e && proofItems(t).length > 0 && hasMark(t, e)) doneMarked.add(t.anchor);
+      if (e && hasDone(t) && hasMark(t, e)) doneMarked.add(t.anchor);
     }
   }
   const doneFrag = (t: ReportTask) => (doneMarked.has(t.anchor) ? `#${markIdFor(t, "dmk")(0)}` : "");
@@ -927,7 +965,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
     for (const t of g.tasks) {
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
       if (!e) continue;
-      const html = renderModal(t, e, proofItems(t).length > 0 ? doneFrag(t) : null, opts.ask != null && taskNum(t) === opts.ask && opts.done == null);
+      const html = renderModal(t, e, hasDone(t) ? doneFrag(t) : null, opts.ask != null && taskNum(t) === opts.ask && opts.done == null);
       if (modalBytes + html.length > MAX_MODAL_BYTES) continue;
       modalBytes += html.length;
       modals.push(html);
@@ -942,7 +980,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
   const fullDone = new Set<string>();
   for (const g of report.groups) {
     for (const t of g.tasks) {
-      if (proofItems(t).length === 0) continue;
+      if (!hasDone(t)) continue;
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
       const href = e ? (withModal.has(t.anchor) ? askHref(t) : `#${anchorId(e.anchor)}`) : null;
       const selected = opts.done != null && taskNum(t) === opts.done;
@@ -962,7 +1000,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0, doneFrag: fullDone.has(t.anchor) ? doneFrag(t) : "", appr }))
+          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: hasDone(t), doneFrag: fullDone.has(t.anchor) ? doneFrag(t) : "", appr }))
           .join("")}</ul></section>`,
     )
     .join("");

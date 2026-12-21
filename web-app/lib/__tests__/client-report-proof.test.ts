@@ -91,10 +91,11 @@ function report(descr: string) {
 }
 const base = 'REQUEST #1 (R, 2026-12-12)\nClient wording: "x"\nPROOF: Cancel control added.';
 
-test("no allowed link: no iframe, no modal, plain 'What was done'", () => {
+test("no allowed link: no iframe or proof; the done writeup still opens the modal", () => {
   const html = renderReportHtml(report(`${base}\nProof video: https://evil.example/watch/${KEY}\nProof video: http://${SSS_HOST}/watch/${KEY}`));
-  assert.doesNotMatch(html.replace(/<style>[\s\S]*?<\/style>/, ""), /<iframe|snap-shoot-share|id="done-task-1"|see proof/);
-  assert.match(html, /<a href="#task-1">What was done<\/a>/);
+  assert.doesNotMatch(html.replace(/<style>[\s\S]*?<\/style>/, ""), /<iframe|snap-shoot-share|see proof/);
+  assert.match(html, /<a href="#done-task-1" aria-haspopup="dialog">What was done<\/a>/);
+  assert.match(html, /id="done-task-1"/);
 });
 
 const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -157,7 +158,7 @@ test("CSP: frame-src is exactly the Snap Shoot Share origin; nothing else loosen
   assert.match(csp, new RegExp(`frame-src ${SSS_ORIGIN.replace(/\./g, "\\.")}(;|$)`));
   assert.equal((csp.match(/frame-src/g) ?? []).length, 1);
   assert.match(csp, /default-src 'none'/);
-  assert.match(csp, new RegExp(`img-src ${SSS_ORIGIN.replace(/\./g, "\\.")}(;|$)`));
+  assert.match(csp, new RegExp(`img-src ${SSS_ORIGIN.replace(/\./g, "\\.")} data:(;|$)`));
   assert.equal((csp.match(/img-src/g) ?? []).length, 1);
   assert.match(csp, /script-src 'none'/);
   assert.match(csp, /form-action 'self'/);

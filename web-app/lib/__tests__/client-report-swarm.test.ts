@@ -102,7 +102,7 @@ test("badge: only sourced items carry it; overlay classes sit bottom-left, above
   // run selected: inline badge, a link, no media
   const run = strip(renderReportHtml(report(`Proof run: ${RUN} | Three`), { done: "1", proof: { anchor: "task-1", index: 0 } }));
   assert.match(run, /<div class="plink"><span class="asb">[\s\S]*?<\/span><a class="open" href="https:\/\/app\.agentswarmapp\.com\/runs\/run_abc123" target="_blank" rel="noopener noreferrer">Open run in Agent Swarm<\/a><\/div>/);
-  assert.doesNotMatch(run, /ov-video|ov-image|<iframe|<img /);
+  assert.doesNotMatch(run, /ov-video|ov-image|<iframe|<img (?!class="ic tpcl")/);
 });
 
 test("no badge and no sprite when nothing is from Agent Swarm", () => {
@@ -116,9 +116,9 @@ test("escaping: captions and attacker-looking sources never become markup", () =
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
 
-test("CSP: img-src is exactly the Snap Shoot Share origin (Agent Swarm is not listed)", () => {
+test("CSP: img-src is the Snap Shoot Share origin plus data: for the inline TPC logo (Agent Swarm is not listed)", () => {
   const csp = REPORT_HEADERS["Content-Security-Policy"];
-  assert.equal((csp.match(/img-src [^;]*/g) ?? [])[0], `img-src ${SSS_ORIGIN}`);
+  assert.equal((csp.match(/img-src [^;]*/g) ?? [])[0], `img-src ${SSS_ORIGIN} data:`);
   assert.doesNotMatch(csp, /agentswarmapp|theportlandcompany/);
   assert.match(csp, /frame-src https:\/\/snap-shoot-share/);
 });

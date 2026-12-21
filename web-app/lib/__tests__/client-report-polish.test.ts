@@ -55,13 +55,13 @@ test("build keeps exact timestamps unless a labelled day override wins", () => {
   const t = report().groups[0].tasks[0];
   assert.equal(t.createdAt, "2026-12-12T21:06:00Z");
   assert.equal(t.completedAt, "2026-12-13T21:06:00Z");
-  assert.equal(t.requestedAt, null); // labelled request day wins
+  assert.equal(t.requestedAt, "2026-12-12T20:00:00Z"); // labelled day matches the message day, so the time shows
   assert.equal(t.requestedOn, "2026-12-12");
 });
 
 test("closeHref is always hash-only and CSS hides an open modal once a row is targeted", () => {
   assert.equal(closeHref({ anchor: "task-1" } as never), "#task-1");
-  assert.match(REPORT_CSS, /body:has\(\.task:target,\.email:target\) \.modal\.is-open\{display:none\}/);
+  assert.match(REPORT_CSS, /body:has\(:target\) \.modal\.is-open:not\(:target\):not\(:has\(:target\)\)\{display:none\}/);
   assert.match(REPORT_CSS, /body:has\(\.task:target,\.email:target\):has\(\.modal\.is-open\)\{overflow:auto\}/);
   const html = strip(renderReportHtml(report(), { done: "1" }));
   assert.match(html, /<li class="task s-done" id="task-1">/); // the :target the CSS keys on
@@ -80,12 +80,12 @@ test("done modal header: title, subject, ID badge, description, dates row; no Do
   const m = /<div class="modal is-open" id="done-task-1"[\s\S]*?<div class="panes">/.exec(html)![0];
   const order = [
     'What was done</h2>',
-    '<span class="idb idc" tabindex="0" title="Copy ID">#9F3C2A1B</span>',
+    '<span class="idw ctl"><span class="idb idc" tabindex="0" aria-label="Task ID"',
     '<a class="plk" href="?done=1"',
     '<span>Hours on the front page</span>',
     '<div class="did">Hours shown.</div>',
-    "<dt>Requested</dt><dd>Dec. 12th, 2026</dd>",
-    "<dt>Task created</dt><dd>Dec. 12th, 2026 1:06 PM</dd>",
+    "<dt>Requested</dt><dd>Dec. 12th, 2026 12:00 PM</dd>",
+    "<dt>Created</dt><dd>Dec. 12th, 2026 1:06 PM</dd>",
     '<dt>Completed</dt><dd><span class="pill s-done">Dec. 13th, 2026 1:06 PM</span></dd>',
   ].map((s) => m.indexOf(s));
   assert.ok(order.every((i) => i >= 0), JSON.stringify(order));
@@ -102,7 +102,7 @@ test("done modal: id left of the title-permalink, X close, email pane left, them
   const html = strip(renderReportHtml(report(), { done: "1" }));
   const m = /<div class="modal is-open" id="done-task-1"[\s\S]*$/.exec(html)![0];
   assert.match(m, /<h2 class="dh" id="done-task-1-t"><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg>What was done<\/h2>/);
-  assert.match(m, /<p class="subj"><span class="idb idc" tabindex="0" title="Copy ID">#9F3C2A1B<\/span><span class="sr">[^<]*<\/span><a class="plk" href="\?done=1" aria-label="Link to this item: Hours on the front page"[^>]*><svg/);
+  assert.match(m, /<p class="subj"><span class="idw ctl"><span class="idb idc" tabindex="0" aria-label="Task ID" aria-describedby="tip-id-task-1">#<\/span><span class="tip idtip" role="tooltip" id="tip-id-task-1">9f3c2a1b-7d4e-4b8a-9c0d-123456789abc<\/span><\/span><a class="plk" href="\?done=1" aria-label="Link to this item: Hours on the front page"[^>]*><svg/);
   assert.doesNotMatch(m, /Link to this item<\/a>/);
   assert.match(m, /<a class="close x" href="#task-1" aria-label="Close" title="Close"><svg/);
   assert.doesNotMatch(m, />Close</);
@@ -144,4 +144,94 @@ test("proof shows without a click and the email card keeps a top-right open icon
   assert.match(m, /<iframe src="[^"]+"[^>]*loading="lazy"/);
   assert.match(m, /<h3 class="stt">Steps in this video<\/h3>/);
   assert.match(html, /<div class="ecard"><a class="eopen" href="\?ask=1" aria-label="Open full email" title="Open full email"><svg/);
+});
+
+test("done modal: '#' only with full id tooltip; Created label; sheet fits content; no overflow offenders", () => {
+  const html = strip(renderReportHtml(report(), { done: "1" }));
+  assert.doesNotMatch(html, /Task created/);
+  assert.match(html, /<dt>Created<\/dt>/);
+  assert.doesNotMatch(html, /<span class="idb idc"[^>]*>#9F/);
+  assert.match(REPORT_CSS, /\.idw:hover \.tip,\.idw:focus-within \.tip/);
+  assert.doesNotMatch(REPORT_CSS, /100vw(?!\s*-)/); // only clamped uses like calc(100vw - 3rem)
+  assert.doesNotMatch(REPORT_CSS, /\.sheet\.wide\{height:calc/);
+  assert.match(REPORT_CSS, /\.modal \.sheet\.wide\{[^}]*height:auto[^}]*resize:both/);
+  assert.match(REPORT_CSS, /\.modal \.sheet\{[^}]*max-height:calc\(100dvh - 2rem\)/);
+  // hidden approval tips must not extend past the right-most column
+  assert.match(REPORT_CSS, /@media \(min-width:64rem\)\{[\s\S]*?\.appr \.tip\{left:auto;right:0\}/);
+});
+
+test("email modal: jump is an icon-only link with a tooltip; labelled day overrides keep the matching timestamp", () => {
+  const html = strip(renderReportHtml(report(), { ask: "1" } as never));
+  const m = /<div class="modal[^"]*" id="ask-task-1"[\s\S]*?<\/h2>/.exec(html);
+  assert.ok(m, "email modal rendered");
+  {
+    assert.match(m[0], /<a class="jmp" href="#mk-task-1" aria-label="Jump to the report's highlighted request\."/);
+    assert.match(html, /role="tooltip" id="mk-task-1-jt">Jump to the report&#39;s highlighted request\./);
+    assert.doesNotMatch(m[0], /Jump to your request/);
+    assert.doesNotMatch(html, /class="jump" href="#mk-task-1"/);
+  }
+  // override day equal to the real timestamp's LA day keeps the time
+  const t = report().groups[0].tasks[0];
+  assert.equal(t.createdAt, "2026-12-12T21:06:00Z");
+  const r2 = buildReport({
+    projectName: "P", scrub: false, now: new Date("2026-12-20T12:00:00Z"),
+    goals: [{ id: "g", name: "B", description: `Forge thread: ${T}` }],
+    tasks: [{ id: ID, name: "#1 X", completed: true, goal_id: "g", parent_id: null,
+      created_at: "2026-12-12T21:06:00Z", completed_at: "2026-12-13T21:06:00Z",
+      description: `REQUEST #1 (Dana, 2026-12-12)\nCreated: 2026-12-12\nCompleted: 2026-12-13\nSTATUS: Done. 100%.\nPROOF: ok\n` }],
+    emailMessages: [{ id: "m1", threadId: T, subject: "Notes", body: "Hi", at: "2026-12-12T20:00:00Z", sender: "Dana Reed", provider: "gmail" }],
+  }).groups[0].tasks[0];
+  assert.equal(r2.requestedAt, "2026-12-12T20:00:00Z");
+  assert.equal(r2.createdAt, "2026-12-12T21:06:00Z");
+  assert.equal(r2.completedAt, "2026-12-13T21:06:00Z");
+});
+
+test("done modal opens for a done task with a writeup but NO proof video; stale is-open modal hides on any other hash", () => {
+  const html = strip(renderReportHtml(buildReport({
+    projectName: "P", scrub: false, now: new Date("2026-12-20T12:00:00Z"),
+    goals: [{ id: "g", name: "B", description: `Forge thread: ${T}` }],
+    tasks: [{ id: ID, name: "#1 OGMEMBER coupon", completed: true, goal_id: "g", parent_id: null,
+      created_at: "2026-12-12T21:06:00Z", completed_at: "2026-12-13T21:06:00Z",
+      description: `REQUEST #1 (Dana, 2026-12-12)\nClient wording: "Display opening hours"\nSTATUS: Done. 100%.\nPROOF: Coupon added.\n` }],
+    emailMessages: [{ id: "m1", threadId: T, subject: "Notes", body: "Hi\n- Display opening hours", at: "2026-12-12T20:00:00Z", sender: "Dana Reed", provider: "gmail" }],
+  }), {}));
+  assert.match(html, /<a href="#(?:done|dmk)-task-1" aria-haspopup="dialog">What was done<\/a>/);
+  assert.doesNotMatch(html, /\(see proof\)/);
+  assert.match(html, /<div class="modal" id="done-task-1"/);
+  assert.match(html, /No proof video was attached/);
+  assert.doesNotMatch(html, /<iframe/);
+  assert.ok(REPORT_CSS.includes("body:has(:target) .modal.is-open:not(:target):not(:has(:target)){display:none}"));
+  assert.ok(REPORT_CSS.includes("body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}"));
+});
+
+test("Cause line renders as a badge at the bottom of the LEFT pane (under the email card), not in the header", () => {
+  const mk = (extra: string) => strip(renderReportHtml(buildReport({
+    projectName: "P", scrub: false, now: new Date("2026-12-20T12:00:00Z"),
+    goals: [{ id: "g", name: "B", description: `Forge thread: ${T}` }],
+    tasks: [{ id: ID, name: "#1 X", completed: true, goal_id: "g", parent_id: null,
+      created_at: "2026-12-12T21:06:00Z", completed_at: "2026-12-13T21:06:00Z",
+      description: `REQUEST #1 (Dana, 2026-12-12)\nClient wording: "Display opening hours"\nSTATUS: Done. 100%.\nPROOF: Fixed the sharing.\n  Cause: one browser copy was shared by every club.\n${extra}` }],
+    emailMessages: [{ id: "m1", threadId: T, subject: "Notes", body: "Hi\n- Display opening hours", at: "2026-12-12T20:00:00Z", sender: "Dana Reed", provider: "gmail" }],
+  }), { done: "1" }));
+  const html = mk("");
+  const m = /<div class="modal is-open" id="done-task-1"[\s\S]*$/.exec(html)![0];
+  const head = m.slice(0, m.indexOf('<div class="panes">'));
+  assert.doesNotMatch(head, /one browser copy/);
+  assert.match(head, /<div class="did">Fixed the sharing\.<\/div>/);
+  const left = m.slice(m.indexOf('<div class="left">'), m.indexOf('<div class="right">'));
+  assert.match(left, /<div class="did cause"><strong>Cause<\/strong> one browser copy was shared by every club\.<\/div><\/div>$/);
+  assert.ok(left.indexOf('class="ecard"') < left.indexOf('class="did cause"'));
+  // no Cause line, no badge
+  const none = strip(renderReportHtml(report(), { done: "1" }));
+  assert.doesNotMatch(none, /did cause/);
+});
+
+test("TPC approval toggle uses the inline data-URI logo image; CSP img-src allows data:", async () => {
+  const html = strip(renderReportHtml(report(), { done: "1" }));
+  const head = html.slice(html.indexOf('<div class="mappr">'));
+  assert.match(head, /<img class="ic tpcl" src="data:image\/png;base64,[A-Za-z0-9+/=]{1000,}"/);
+  assert.ok(/data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(head)![1].length < 8000, "logo stays small");
+  const { REPORT_HEADERS } = await import("../client-report/headers");
+  assert.match(REPORT_HEADERS["Content-Security-Policy"], /img-src [^;]*data:/);
+  assert.match(REPORT_HEADERS["Content-Security-Policy"], /script-src 'none'/);
 });

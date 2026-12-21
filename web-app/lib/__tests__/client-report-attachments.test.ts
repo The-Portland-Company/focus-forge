@@ -214,7 +214,7 @@ test("highlight: the matching bullet is wrapped in <mark>, the opener targets it
   const html = renderReportHtml(report(false));
   assert.match(html, /<mark id="mk-task-1">- Budget numbers keep getting erased<\/mark>/);
   assert.match(html, /<a href="#mk-task-1" aria-haspopup="dialog">What you asked<\/a>/);
-  assert.match(html, /<a class="jump" href="#mk-task-1">Jump to your request<\/a>/);
+  assert.match(html, /<a class="jmp" href="#mk-task-1" aria-label="Jump to the report's highlighted request\."/);
   assert.equal((html.match(/<mark /g) ?? []).length, 1);
 });
 

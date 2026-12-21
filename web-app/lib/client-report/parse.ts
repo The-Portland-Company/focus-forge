@@ -32,6 +32,8 @@ export interface ParsedRequest {
   /** True when a STATUS line exists. */
   hasStatus: boolean;
   proof: string | null;
+  /** The root cause: a `Cause:` line (its own labelled line, or a line inside the proof text). */
+  cause: string | null;
   /** Null when the blocker line is absent or says none. */
   blocker: string | null;
   /** Forge email thread explicitly referenced by a labelled line, if any. */
@@ -76,11 +78,26 @@ export function taskNumberFromTitle(title: string | null | undefined): number | 
   return m ? Number(m[1]) : null;
 }
 
-type Key = "created" | "completed" | "client wording" | "status" | "proof" | "blocker" | "source email" | "source" | "forge thread" | "thread";
+type Key = "created" | "completed" | "client wording" | "status" | "proof" | "cause" | "blocker" | "source email" | "source" | "forge thread" | "thread";
 
-const KNOWN = /^(created|completed|client wording|status|proof|blocker|source email|source|forge thread|thread)\s*[:–—-]\s*(.*)$/i;
+const KNOWN = /^(created|completed|client wording|status|proof|cause|blocker|source email|source|forge thread|thread)\s*[:–—-]\s*(.*)$/i;
 // Any other "Some label: value" line ends the previous value and is itself ignored.
 const ANY_LABEL = /^[A-Za-z][A-Za-z0-9 /&'()#.-]{0,40}:(\s|$)/;
+
+/**
+ * Separates a "Cause: ..." line (and its unlabelled continuation lines) from a multi-line
+ * proof text. `rest` is the proof without it; `cause` is null when there is no such line.
+ */
+export function splitCause(proof: string | null | undefined): { cause: string | null; rest: string } {
+  const lines = (proof ?? "").split("\n");
+  const start = lines.findIndex((l) => /^\s*cause\s*[:–—-]/i.test(l));
+  if (start < 0) return { cause: null, rest: (proof ?? "").trim() };
+  let end = start + 1;
+  while (end < lines.length && lines[end].trim() && !ANY_LABEL.test(lines[end].trim())) end++;
+  const cause = [lines[start].replace(/^\s*cause\s*[:–—-]\s*/i, ""), ...lines.slice(start + 1, end)].join("\n").trim();
+  const rest = [...lines.slice(0, start), ...lines.slice(end)].join("\n").trim();
+  return { cause: cause || null, rest };
+}
 
 export function parseTaskDescription(description: string | null | undefined): ParsedRequest {
   const out: ParsedRequest = {
@@ -91,6 +108,7 @@ export function parseTaskDescription(description: string | null | undefined): Pa
     percent: null,
     hasStatus: false,
     proof: null,
+    cause: null,
     blocker: null,
     threadId: null,
     createdOn: null,
@@ -178,6 +196,9 @@ export function parseTaskDescription(description: string | null | undefined): Pa
 
   const proof = get("proof");
   if (proof) out.proof = proof;
+  // Cause: its own labelled line, else a "Cause:" line inside the proof text.
+  const ownCause = get("cause");
+  out.cause = ownCause || (proof ? splitCause(proof).cause : null);
 
   const blocker = get("blocker");
   if (blocker && !NONE_VALUES.has(blocker.toLowerCase().replace(/[.\s]+$/, ""))) out.blocker = blocker;

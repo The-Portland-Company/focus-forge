@@ -18,8 +18,8 @@ export const REPORT_HEADERS: Record<string, string> = {
   "Content-Security-Policy": [
     "default-src 'none'",
     `style-src '${REPORT_CSS_HASH}'`,
-    // Proof images come only from Snap Shoot Share. Agent Swarm images are links, so its host is not listed.
-    `img-src ${SSS_ORIGIN}`,
+    // Proof images come only from Snap Shoot Share; data: serves the small inline TPC logo (images only, cannot execute). Agent Swarm images are links, so its host is not listed.
+    `img-src ${SSS_ORIGIN} data:`,
     // Proof videos play in Snap Shoot Share's own embed; no other origin may be framed.
     `frame-src ${SSS_ORIGIN}`,
     "script-src 'none'",
