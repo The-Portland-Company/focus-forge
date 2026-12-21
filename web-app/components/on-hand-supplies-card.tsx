@@ -38,6 +38,7 @@ export function OnHandSuppliesCard({
   title = "Supplies on hand",
   labelFor,
   className = "",
+  deferInitialLoadUntil,
 }: {
   projectId: string;
   /** Restrict to (and create within) a section or task. Omit for project-wide. */
@@ -46,6 +47,13 @@ export function OnHandSuppliesCard({
   /** Optional scope chip for each item (used in the project-wide view). */
   labelFor?: (supply: OnHandSupply) => string | null;
   className?: string;
+  /**
+   * Optional gate for the INITIAL supplies read (R5). When provided (the
+   * project view passes the scoped-fetch settle promise), the first load waits
+   * for it to settle so it doesn't contend with first project paint. Omitted in
+   * the task modal / section header, where it loads immediately as before.
+   */
+  deferInitialLoadUntil?: Promise<unknown> | null;
 }) {
   const [supplies, setSupplies] = useState<OnHandSupply[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,8 +87,22 @@ export function OnHandSuppliesCard({
   }, [projectId]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    // Gate the initial read behind the scoped project fetch when the caller
+    // provides a settle promise (R5); otherwise load immediately as before.
+    if (!deferInitialLoadUntil) {
+      void load();
+      return;
+    }
+    let cancelled = false;
+    void Promise.resolve(deferInitialLoadUntil)
+      .catch(() => undefined)
+      .then(() => {
+        if (!cancelled) void load();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [load, deferInitialLoadUntil]);
 
   const visible = supplies.filter(inScope);
 

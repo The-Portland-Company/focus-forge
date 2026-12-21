@@ -111,6 +111,10 @@ function fakeSupabase(tables: Record<string, any[]>, opts: { failEmbed?: boolean
       order() {
         return q;
       },
+      range(from: number, to: number) {
+        rows = rows.slice(from, to + 1);
+        return q;
+      },
       then(resolve: any, reject: any) {
         if (opts.failEmbed && table === "projects" && /project_organizations/.test(selectStr)) {
           return Promise.resolve({
@@ -229,4 +233,141 @@ test("getProjects: falls back to single-org behaviour when project_organizations
   const projects = await new SupabaseAdapter(fakeSupabase(tables, { failEmbed: true }), "tpc-user").getProjects();
   assert.deepEqual(projects.map((p: any) => p.id).sort(), ["p-a-only", "p-shared"]);
   assert.deepEqual(projects.find((p: any) => p.id === "p-shared").organizationIds, ["org-a"]);
+});
+
+// ---------------------------------------------------------------------------
+// R4: canAccessProject — the targeted single-project authorization that
+// REPLACES the getProjects()-based IDOR gate in the scoped project-view route.
+// It must agree with getProjects() exactly, deny-by-default, without loading
+// the whole workspace.
+// ---------------------------------------------------------------------------
+
+test("canAccessProject: authorized via an explicit user_projects membership", async () => {
+  const tables = multiOrgTables();
+  tables.user_organizations = [{ user_id: "limited", organization_id: "org-b", is_owner: false }];
+  tables.user_projects = [{ user_id: "limited", project_id: "p-shared", is_owner: false }];
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "limited");
+  assert.equal(await adapter.canAccessProject("p-shared"), true);
+});
+
+test("canAccessProject: authorized via org ownership", async () => {
+  const tables = multiOrgTables();
+  tables.user_organizations = [{ user_id: "owner", organization_id: "org-a", is_owner: true }];
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "owner");
+  assert.equal(await adapter.canAccessProject("p-a-only"), true);
+  // owner of the primary org also reaches the shared project
+  assert.equal(await adapter.canAccessProject("p-shared"), true);
+});
+
+test("canAccessProject: authorized via non-owner org membership with no explicit projects", async () => {
+  const tables = multiOrgTables();
+  tables.user_organizations = [{ user_id: "member", organization_id: "org-b", is_owner: false }];
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "member");
+  assert.equal(await adapter.canAccessProject("p-b-only"), true);
+  // shared project owned (non-primary) by org-b is reachable too
+  assert.equal(await adapter.canAccessProject("p-shared"), true);
+});
+
+test("canAccessProject: denied when the user has no membership in any owning org", async () => {
+  const tables = multiOrgTables();
+  tables.user_organizations = [{ user_id: "c-user", organization_id: "org-c", is_owner: true }];
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "c-user");
+  assert.equal(await adapter.canAccessProject("p-a-only"), false);
+  assert.equal(await adapter.canAccessProject("p-shared"), false);
+  assert.equal(await adapter.canAccessProject("p-b-only"), false);
+  // a user in no org at all
+  const none = new SupabaseAdapter(fakeSupabase(tables), "nobody");
+  assert.equal(await none.canAccessProject("p-a-only"), false);
+});
+
+test("canAccessProject: denied for a non-existent project id", async () => {
+  const tables = multiOrgTables();
+  tables.user_organizations = [{ user_id: "owner", organization_id: "org-a", is_owner: true }];
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "owner");
+  assert.equal(await adapter.canAccessProject("does-not-exist"), false);
+});
+
+test("canAccessProject: denied for a soft-deleted project even to an org owner", async () => {
+  const tables = multiOrgTables();
+  tables.user_organizations = [{ user_id: "owner", organization_id: "org-a", is_owner: true }];
+  const target = tables.projects.find((p: any) => p.id === "p-a-only") as any;
+  target.deleted_at = "2026-01-01T00:00:00Z";
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "owner");
+  assert.equal(await adapter.canAccessProject("p-a-only"), false);
+});
+
+test("canAccessProject: a non-owner member restricted to explicit projects cannot reach a non-explicit project in the same org", async () => {
+  // Mirrors getProjects()' restriction (see the explicit-only test above): a
+  // non-owner member of org-b who holds an explicit membership in p-shared is
+  // restricted to explicit projects in org-b, so p-b-only is NOT accessible.
+  const tables = multiOrgTables();
+  tables.user_organizations = [{ user_id: "limited", organization_id: "org-b", is_owner: false }];
+  tables.user_projects = [{ user_id: "limited", project_id: "p-shared", is_owner: false }];
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "limited");
+  assert.equal(await adapter.canAccessProject("p-shared"), true);
+  assert.equal(await adapter.canAccessProject("p-b-only"), false);
+});
+
+test("canAccessProject: agrees with getProjects() across the whole project set for several scopes", async () => {
+  const allIds = ["p-a-only", "p-shared", "p-b-only", "p-c", "missing-id"];
+  const scopes: Array<{ userId: string; orgs: any[]; projects?: any[] }> = [
+    { userId: "owner-a", orgs: [{ organization_id: "org-a", is_owner: true }] },
+    { userId: "member-b", orgs: [{ organization_id: "org-b", is_owner: false }] },
+    {
+      userId: "both",
+      orgs: [
+        { organization_id: "org-a", is_owner: false },
+        { organization_id: "org-b", is_owner: false },
+      ],
+    },
+    {
+      userId: "limited-b",
+      orgs: [{ organization_id: "org-b", is_owner: false }],
+      projects: [{ project_id: "p-shared" }],
+    },
+    { userId: "owner-c", orgs: [{ organization_id: "org-c", is_owner: true }] },
+    { userId: "orphan", orgs: [] },
+  ];
+
+  for (const scope of scopes) {
+    const tables = multiOrgTables();
+    tables.user_organizations = scope.orgs.map((o) => ({
+      user_id: scope.userId,
+      ...o,
+    }));
+    tables.user_projects = (scope.projects || []).map((p) => ({
+      user_id: scope.userId,
+      is_owner: false,
+      ...p,
+    }));
+    const adapter = new SupabaseAdapter(fakeSupabase(tables), scope.userId);
+    const visible = new Set(
+      (await adapter.getProjects()).map((p: any) => p.id),
+    );
+    for (const id of allIds) {
+      const expected = visible.has(id);
+      assert.equal(
+        await new SupabaseAdapter(fakeSupabase(tables), scope.userId).canAccessProject(id),
+        expected,
+        `canAccessProject(${id}) for ${scope.userId} should be ${expected}`,
+      );
+    }
+  }
+});
+
+test("getTasksForProjectUnchecked: reads the project's tasks without the getProjects() gate", async () => {
+  // A user with NO visibility (getTasks would return []) still gets the tasks
+  // from getTasksForProjectUnchecked — the route must authorize separately via
+  // canAccessProject before calling it.
+  const tables = multiOrgTables();
+  tables.user_organizations = [];
+  (tables as any).tasks = [
+    { id: "t1", project_id: "p-a-only", deleted_at: null, created_at: "2026-01-02" },
+    { id: "t2", project_id: "p-b-only", deleted_at: null, created_at: "2026-01-01" },
+  ];
+  (tables as any).profiles = [];
+  const adapter = new SupabaseAdapter(fakeSupabase(tables), "nobody");
+  assert.deepEqual(await adapter.getTasks("p-a-only"), []); // gated: no access
+  const unchecked = await adapter.getTasksForProjectUnchecked("p-a-only");
+  assert.deepEqual(unchecked.map((t: any) => t.id), ["t1"]);
 });
