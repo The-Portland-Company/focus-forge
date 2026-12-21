@@ -131,9 +131,12 @@ test("all task text is escaped and only https links are rendered, with safe rel"
   assert.doesNotMatch(html, /<b>x/);
   assert.match(html, /&lt;script&gt;/);
   const web = (html.match(/<a [^>]*>/g) ?? []).filter((a) => /href="https?:/.test(a));
-  assert.equal(web.length, 1);
-  assert.match(web[0], /href="https:\/\/example\.com\/a\?b=1&amp;c=2"/);
-  assert.match(web[0], /rel="noopener noreferrer nofollow"/);
+  // the same link may appear in the row and in the "What was done" modal header; no other web link may exist
+  assert.ok(web.length >= 1);
+  for (const w of web) {
+    assert.match(w, /href="https:\/\/example\.com\/a\?b=1&amp;c=2"/);
+    assert.match(w, /rel="noopener noreferrer nofollow"/);
+  }
   assert.doesNotMatch(html, /href="http:/);
   assert.doesNotMatch(html, /href="javascript:/);
   assert.doesNotMatch(html, /mail\.google\.com/);

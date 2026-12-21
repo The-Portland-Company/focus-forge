@@ -194,7 +194,7 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 .modal:has(:target){display:flex}
 body:has(.modal:target),body:has(.modal.is-open){overflow:hidden}
 body:has(.modal :target){overflow:hidden}
-body:has(.task:target,.email:target) .modal.is-open{display:none}
+body:has(:target) .modal.is-open:not(:target):not(:has(:target)){display:none}
 body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .modal .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.72)}
 .modal .sheet{position:relative;display:flex;flex-direction:column;width:100%;max-width:44rem;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 20px 60px var(--sh-lg)}
@@ -473,6 +473,11 @@ const MAX_MODAL_BYTES = 1_500_000;
 /** Total bytes of full-email transcripts allowed across all "What was done" modals. */
 const MAX_DONE_TRANSCRIPT_BYTES = 400_000;
 
+/** A request gets a "What was done" modal when it has a done writeup OR proof items (the video is optional). */
+function hasDone(task: ReportTask): boolean {
+  return !!task.proof?.trim() || proofItems(task).length > 0;
+}
+
 function doneModalId(task: ReportTask): string {
   return `done-${anchorId(task.anchor)}`;
 }
@@ -742,7 +747,7 @@ function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | n
     items.length > 1
       ? `<div class="chips">${items.map((it, i) => `<a class="${i === current ? "on" : ""}" href="${escapeHtml(doneHref(task, i))}"${i === current ? ' aria-current="true"' : ""}>${i + 1}. ${escapeHtml(itemLabel(it, i))}${itemSource(it) === "agent-swarm" ? ` ${swarmBadge()}` : ""}</a>`).join("")}</div>`
       : "";
-  const player = proofPane(task, items[current], current, dups);
+  const player = items.length > 0 ? proofPane(task, items[current], current, dups) : `<p class="empty">No proof video was attached to this request.</p>`;
   // Done is shown by the green Completed date; any other status keeps its pill (and bar).
   const statusLine =
     task.status === "done"
@@ -872,9 +877,9 @@ function item(task: ReportTask, o: ItemOpts): string {
   const askedCell = task.clientWording
     ? `<div class="cell"><span class="lab">${askedLabel}</span><div class="asked"><q>${text(task.clientWording)}</q></div></div>`
     : `<div class="cell"><span class="lab">What you asked</span><div class="empty">&mdash;</div></div>`;
-  // With proof videos "What was done" opens the two-pane modal; without, it is a plain self link.
+  // Any request with a done writeup or proof opens the two-pane modal (the video is optional).
   const doneLabel = o.doneModal
-    ? `<a href="${o.doneFrag || `#${doneModalId(task)}`}" aria-haspopup="dialog">What was done</a> (see proof)`
+    ? `<a href="${o.doneFrag || `#${doneModalId(task)}`}" aria-haspopup="dialog">What was done</a>${proofItems(task).length > 0 ? " (see proof)" : ""}`
     : `<a href="#${a}">What was done</a>`;
   const didCell = task.proof
     ? `<div class="cell"><span class="lab">${doneLabel}</span><div class="did">${text(task.proof)}</div></div>`
@@ -942,7 +947,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
   for (const g of report.groups) {
     for (const t of g.tasks) {
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
-      if (e && proofItems(t).length > 0 && hasMark(t, e)) doneMarked.add(t.anchor);
+      if (e && hasDone(t) && hasMark(t, e)) doneMarked.add(t.anchor);
     }
   }
   const doneFrag = (t: ReportTask) => (doneMarked.has(t.anchor) ? `#${markIdFor(t, "dmk")(0)}` : "");
@@ -952,7 +957,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
     for (const t of g.tasks) {
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
       if (!e) continue;
-      const html = renderModal(t, e, proofItems(t).length > 0 ? doneFrag(t) : null, opts.ask != null && taskNum(t) === opts.ask && opts.done == null);
+      const html = renderModal(t, e, hasDone(t) ? doneFrag(t) : null, opts.ask != null && taskNum(t) === opts.ask && opts.done == null);
       if (modalBytes + html.length > MAX_MODAL_BYTES) continue;
       modalBytes += html.length;
       modals.push(html);
@@ -967,7 +972,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
   const fullDone = new Set<string>();
   for (const g of report.groups) {
     for (const t of g.tasks) {
-      if (proofItems(t).length === 0) continue;
+      if (!hasDone(t)) continue;
       const e = t.emailAnchor ? emailByAnchor.get(t.emailAnchor) : undefined;
       const href = e ? (withModal.has(t.anchor) ? askHref(t) : `#${anchorId(e.anchor)}`) : null;
       const selected = opts.done != null && taskNum(t) === opts.done;
@@ -987,7 +992,7 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
     .map(
       (g, gi) =>
         `<section aria-labelledby="g${gi}"><h2 id="g${gi}">${escapeHtml(g.goalName)}</h2><ul>${g.tasks
-          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: proofItems(t).length > 0, doneFrag: fullDone.has(t.anchor) ? doneFrag(t) : "", appr }))
+          .map((t) => item(t, { emailModal: withModal.has(t.anchor), marked: markedTasks.has(t.anchor), needCol, doneModal: hasDone(t), doneFrag: fullDone.has(t.anchor) ? doneFrag(t) : "", appr }))
           .join("")}</ul></section>`,
     )
     .join("");

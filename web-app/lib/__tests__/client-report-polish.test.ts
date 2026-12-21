@@ -61,7 +61,7 @@ test("build keeps exact timestamps unless a labelled day override wins", () => {
 
 test("closeHref is always hash-only and CSS hides an open modal once a row is targeted", () => {
   assert.equal(closeHref({ anchor: "task-1" } as never), "#task-1");
-  assert.match(REPORT_CSS, /body:has\(\.task:target,\.email:target\) \.modal\.is-open\{display:none\}/);
+  assert.match(REPORT_CSS, /body:has\(:target\) \.modal\.is-open:not\(:target\):not\(:has\(:target\)\)\{display:none\}/);
   assert.match(REPORT_CSS, /body:has\(\.task:target,\.email:target\):has\(\.modal\.is-open\)\{overflow:auto\}/);
   const html = strip(renderReportHtml(report(), { done: "1" }));
   assert.match(html, /<li class="task s-done" id="task-1">/); // the :target the CSS keys on
@@ -184,4 +184,22 @@ test("email modal: jump is an icon-only link with a tooltip; labelled day overri
   assert.equal(r2.requestedAt, "2026-12-12T20:00:00Z");
   assert.equal(r2.createdAt, "2026-12-12T21:06:00Z");
   assert.equal(r2.completedAt, "2026-12-13T21:06:00Z");
+});
+
+test("done modal opens for a done task with a writeup but NO proof video; stale is-open modal hides on any other hash", () => {
+  const html = strip(renderReportHtml(buildReport({
+    projectName: "P", scrub: false, now: new Date("2026-12-20T12:00:00Z"),
+    goals: [{ id: "g", name: "B", description: `Forge thread: ${T}` }],
+    tasks: [{ id: ID, name: "#1 OGMEMBER coupon", completed: true, goal_id: "g", parent_id: null,
+      created_at: "2026-12-12T21:06:00Z", completed_at: "2026-12-13T21:06:00Z",
+      description: `REQUEST #1 (Dana, 2026-12-12)\nClient wording: "Display opening hours"\nSTATUS: Done. 100%.\nPROOF: Coupon added.\n` }],
+    emailMessages: [{ id: "m1", threadId: T, subject: "Notes", body: "Hi\n- Display opening hours", at: "2026-12-12T20:00:00Z", sender: "Dana Reed", provider: "gmail" }],
+  }), {}));
+  assert.match(html, /<a href="#(?:done|dmk)-task-1" aria-haspopup="dialog">What was done<\/a>/);
+  assert.doesNotMatch(html, /\(see proof\)/);
+  assert.match(html, /<div class="modal" id="done-task-1"/);
+  assert.match(html, /No proof video was attached/);
+  assert.doesNotMatch(html, /<iframe/);
+  assert.ok(REPORT_CSS.includes("body:has(:target) .modal.is-open:not(:target):not(:has(:target)){display:none}"));
+  assert.ok(REPORT_CSS.includes("body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}"));
 });
