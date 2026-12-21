@@ -95,7 +95,7 @@ export function anchorId(value: string): string {
  * default theme is neutral-dark, so this page is dark by default.
  */
 export const REPORT_CSS = `
-:root{color-scheme:dark;--background:#09090b;--foreground:#fafafa;--card:#18181b;--muted:#27272a;--border:#27272a;--muted-foreground:#a1a1aa;--accent:#e4e4e7;--radius:.5rem;--ask:#1e293b;--ask-edge:#60a5fa;--done:#14231a;--done-edge:#4ade80;--need:#2a1608;--need-edge:#fb923c}
+:root{color-scheme:dark;--background:#09090b;--foreground:#fafafa;--card:#18181b;--muted:#27272a;--border:#27272a;--muted-foreground:#a1a1aa;--accent:#e4e4e7;--radius:.5rem;--ask:#1e293b;--ask-edge:#60a5fa;--done:#14231a;--done-edge:#4ade80;--need:#2a1608;--need-edge:#fb923c;--elink:#8ab4f8;--emark:rgba(250,204,21,.3)}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
 body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
@@ -179,6 +179,9 @@ body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .modal .head{display:flex;gap:1rem;justify-content:space-between;align-items:flex-start;padding:1rem 1.25rem;border-bottom:1px solid var(--border)}
 .modal .head h2{margin:0;padding:0;border:0;font-size:1.05rem;min-width:0}
 .modal .head .meta{margin:.2rem 0 0}
+.modal .close.x{display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;padding:0;line-height:1}
+.modal .close.x svg{width:1.1rem;height:1.1rem}
+.modal .close.x:hover{border-color:var(--accent)}
 .modal .close{flex:none;padding:.3rem .8rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--muted);color:var(--foreground);text-decoration:none;font-size:.85rem}
 .modal .mbody{margin:0;padding:1rem 1.25rem;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;min-height:0}
 .msec{white-space:pre-wrap}
@@ -186,10 +189,21 @@ body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .listed{margin:1.25rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
 mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2px var(--ask-edge);border-radius:3px;scroll-margin-top:4rem}
 .jump,.lti{display:inline-block;margin:.4rem .6rem 0 0;font-size:.85rem}
-.modal .sheet.wide{max-width:72rem}
+.modal .sheet.wide{width:min(100%,72rem);max-width:100%;min-width:min(100%,22rem);min-height:min(100%,18rem);resize:both;overflow:auto}
+.modal .head h2.dh{display:flex;align-items:center;gap:.5rem}
+.modal .head h2.dh svg{width:1.25rem;height:1.25rem;flex:none;color:var(--muted-foreground)}
+.modal .head .hmain{min-width:0;flex:1}
+.modal .head .subj{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.35rem 0 0;font-weight:600}
+.idc{cursor:pointer;user-select:all;-webkit-user-select:all}
+.idc:hover{border-color:var(--accent);color:var(--foreground)}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.plk{display:inline-flex;align-items:center;gap:.4rem;color:var(--foreground);text-decoration:none;overflow-wrap:anywhere}
+.plk:hover{text-decoration:underline}
+.plk svg{width:1.1rem;height:1.1rem;flex:none}
 .panes{display:grid;grid-template-columns:minmax(0,1fr);overflow:auto;min-height:0;overscroll-behavior:contain}
 .panes>div{min-width:0;padding:1rem 1.25rem}
-.panes .right{border-top:1px solid var(--border);background:var(--background)}
+.panes .left{background:var(--background)}
+.panes .right{border-top:1px solid var(--border)}
 .dpill{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:0 0 .9rem}
 .dtext{margin:.25rem 0 1rem}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
@@ -206,29 +220,29 @@ mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2p
 .steps li{margin:.3rem 0;padding-left:.2rem;line-height:1.6;font-size:.92rem;color:var(--foreground);overflow-wrap:anywhere}
 .steps li::marker{color:var(--muted-foreground);font-weight:600}
 .plink{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:1rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
-.ecard{display:block;margin:.75rem 0 0;padding:.75rem .9rem;background:#fff;color:#202124;border:1px solid #dadce0;border-radius:.6rem;text-decoration:none;box-shadow:0 1px 2px rgba(0,0,0,.35)}
-a.ecard:hover{border-color:#8ab4f8}
-a.ecard:focus-visible{outline:2px solid #8ab4f8;outline-offset:2px}
-.ecard .eh{display:flex;align-items:center;gap:.4rem;font-size:.72rem;font-weight:600;color:#5f6368;margin:0 0 .5rem}
+.ecard{display:block;margin:.75rem 0 0;padding:.75rem .9rem;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:.6rem;text-decoration:none;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+a.ecard:hover{border-color:var(--elink)}
+a.ecard:focus-visible{outline:2px solid var(--elink);outline-offset:2px}
+.ecard .eh{display:flex;align-items:center;gap:.4rem;font-size:.72rem;font-weight:600;color:var(--muted-foreground);margin:0 0 .5rem}
 .ecard .gm{width:1.25rem;height:1.25rem;flex:none}
 .ecard .er{display:flex;align-items:center;gap:.6rem;margin:0 0 .5rem}
 .ecard .av{width:2rem;height:2rem;flex:none;border-radius:50%;background:#1a73e8;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.95rem}
 .ecard .who{min-width:0;flex:1}
-.ecard .who strong{display:block;font-size:.88rem;color:#202124;overflow-wrap:anywhere}
-.ecard .when{font-size:.75rem;color:#5f6368}
-.ecard .esub{margin:0 0 .4rem;font-size:.9rem;font-weight:700;color:#202124;overflow-wrap:anywhere}
-.ecard .ex{margin:0 0 .35rem;font-size:.85rem;line-height:1.45;color:#3c4043;overflow-wrap:anywhere;white-space:pre-line}
-.ecard mark{background:#fde68a;color:#202124;box-shadow:none;border-radius:2px;padding:0 .1rem;scroll-margin-top:.75rem}
-.ecard .etx{max-height:22rem;overflow:auto;overscroll-behavior:contain;margin:.35rem 0 .35rem;padding:.5rem .6rem;border:1px solid #e8eaed;border-radius:.4rem;background:#fafafa;font-size:.85rem;line-height:1.5;color:#3c4043;overflow-wrap:anywhere}
-.ecard .etx .att{margin:1rem 0 .4rem;border-top:1px solid #dadce0;color:#202124;font-size:.82rem}
-.ecard .etx .listed{color:#5f6368}
+.ecard .who strong{display:block;font-size:.88rem;color:var(--foreground);overflow-wrap:anywhere}
+.ecard .when{font-size:.75rem;color:var(--muted-foreground)}
+.ecard .esub{margin:0 0 .4rem;font-size:.9rem;font-weight:700;color:var(--foreground);overflow-wrap:anywhere}
+.ecard .ex{margin:0 0 .35rem;font-size:.85rem;line-height:1.45;color:var(--foreground);overflow-wrap:anywhere;white-space:pre-line}
+.ecard mark{background:var(--emark);color:var(--foreground);box-shadow:none;border-radius:2px;padding:0 .1rem;scroll-margin-top:.75rem}
+.ecard .etx{max-height:22rem;overflow:auto;overscroll-behavior:contain;margin:.35rem 0 .35rem;padding:.5rem .6rem;border:1px solid var(--border);border-radius:.4rem;background:var(--background);font-size:.85rem;line-height:1.5;color:var(--foreground);overflow-wrap:anywhere}
+.ecard .etx .att{margin:1rem 0 .4rem;border-top:1px solid var(--border);color:var(--foreground);font-size:.82rem}
+.ecard .etx .listed{color:var(--muted-foreground)}
 .ecard{position:relative}
 .ecard .eh{padding-right:2rem}
-.ecard .eopen{position:absolute;top:.5rem;right:.5rem;display:flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;border-radius:.4rem;color:#1a56c4}
-.ecard .eopen:hover{background:#e8f0fe}
+.ecard .eopen{position:absolute;top:.5rem;right:.5rem;display:flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;border-radius:.4rem;color:var(--elink)}
+.ecard .eopen:hover{background:var(--muted)}
 .ecard .eopen svg{width:1rem;height:1rem}
 .ecard .eo{margin:.2rem .9rem .2rem 0}
-.ecard .eo{display:inline-block;margin:.25rem 0 0;text-decoration:underline;font-size:.78rem;font-weight:600;color:#1a56c4}
+.ecard .eo{display:inline-block;margin:.25rem 0 0;text-decoration:underline;font-size:.78rem;font-weight:600;color:var(--elink)}
 .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .75rem}
 .chips a{padding:.25rem .7rem;border:1px solid var(--border);border-radius:99px;background:var(--muted);color:var(--muted-foreground);font-size:.8rem;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
 .chips a.on{background:var(--ask);border-color:var(--ask-edge);color:var(--foreground)}
@@ -238,7 +252,7 @@ a.ecard:focus-visible{outline:2px solid #8ab4f8;outline-offset:2px}
 .pvp .steps:first-child{margin-top:0}
 @media (min-width:48rem){
 .modal .sheet.wide{height:calc(100dvh - 2rem)}
-.panes{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);overflow:hidden;flex:1}
+.panes{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);overflow:hidden;flex:1}
 .panes>div{overflow:auto;overscroll-behavior:contain}
 .panes .right{border-top:0;border-left:1px solid var(--border)}
 }
@@ -266,7 +280,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .task>.cell.pillcell{padding-top:.1rem}
 }
 @media print{
-:root{color-scheme:light;--background:#fff;--foreground:#111;--card:#fff;--muted:#e4e4e7;--border:#d4d4d8;--muted-foreground:#52525b;--accent:#111;--ask:#eff6ff;--ask-edge:#2563eb;--done:#f0fdf4;--done-edge:#16a34a;--need:#fff7ed;--need-edge:#c2410c}
+:root{color-scheme:light;--background:#fff;--foreground:#111;--card:#fff;--muted:#e4e4e7;--border:#d4d4d8;--muted-foreground:#52525b;--accent:#111;--ask:#eff6ff;--ask-edge:#2563eb;--done:#f0fdf4;--done-edge:#16a34a;--need:#fff7ed;--need-edge:#c2410c;--elink:#1a56c4;--emark:#fde68a}
 body{background:#fff}
 .task,.email,.need{break-inside:avoid}
 .modal{display:none!important}
@@ -514,6 +528,28 @@ function idBadge(task: ReportTask, fallback: string): string {
   return label ? `<span class="idb" title="Task ID">${escapeHtml(label)}</span>` : "";
 }
 
+/**
+ * Task id for the done modal header, left of the title. No script is allowed (CSP
+ * script-src 'none'), so a one-click clipboard copy is impossible: the id is
+ * user-select:all, so one click selects all of it and Cmd/Ctrl-C copies it.
+ */
+function idCopy(task: ReportTask, fallback: string): string {
+  const short = shortTaskId(task.id);
+  const label = short ? `#${short}` : fallback;
+  return label
+    ? `<span class="idb idc" title="Copy ID">${escapeHtml(label)}</span><span class="sr">Click the ID to select it, then copy it.</span>`
+    : "";
+}
+
+const FORGE_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18"/><path d="M6 20v-3h12v3"/><path d="M8 17v-3h8v3"/><path d="M5 10h8l3 2h3v2h-3"/><path d="M5 10V7h6v3"/></svg>';
+
+const DONE_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg>';
+
+const CLOSE_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>';
+
 /** Captions that merely repeat the task text are dropped: the description lives in the modal header only. */
 function captionHtml(caption: string | null, dups: string[]): string {
   return caption && !dups.includes(caption.trim().toLowerCase()) ? `<p class="cap">${escapeHtml(caption)}</p>` : "";
@@ -616,10 +652,11 @@ function emailCard(task: ReportTask, email: ReportEmail | undefined, href: strin
 }
 
 /**
- * The "What was done" modal. Header: the title, the task subject, the Forge id
- * badge, the task description and a row of dates. Body: two panes, the proof
- * (the first video and its steps are shown straight away; chips switch between
- * several) and the request as an email card. No script. Only the ONE selected
+ * The "What was done" modal. Header: icon and title, the Forge id then the task
+ * subject (itself the permalink), the task description and a row of dates, and
+ * an X close. Body: two panes, the request as an email card (left) and the proof
+ * (right; the first video and its steps are shown straight away; chips switch
+ * between several). The sheet is resizable (CSS resize). No script. Only the ONE selected
  * (default: first) item of each request is emitted as an iframe or image,
  * never the others, so a request with many proofs starts one load, not many.
  */
@@ -647,16 +684,14 @@ function renderDoneModal(task: ReportTask, card: string, sel: ProofSelection | n
   return (
     `<div class="modal${open ? " is-open" : ""}" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-t">` +
     `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
-    `<div class="sheet wide"><div class="head"><div><h2 id="${id}-t">What was done</h2>` +
-    `<p class="subj">${escapeHtml(rest)}</p>` +
-    `<p class="bline">${idBadge(task, num)}</p>` +
+    `<div class="sheet wide"><div class="head"><div class="hmain"><h2 class="dh" id="${id}-t">${DONE_ICON}What was done</h2>` +
+    `<p class="subj">${idCopy(task, num)}<a class="plk" href="${escapeHtml(doneHref(task, picked ?? undefined))}" aria-label="${escapeHtml(`Link to this item: ${rest}`)}" title="Link to this item">${FORGE_ICON}<span>${escapeHtml(rest)}</span></a></p>` +
     (task.proof ? `<div class="did">${text(task.proof)}</div>` : "") +
     statusLine +
     datesRow(task) +
-    linkToThis(doneHref(task, picked ?? undefined)) +
-    `</div><a class="close" href="${back}">Close</a></div>` +
-    `<div class="panes"><div class="left">${chooser}${player}</div>` +
-    `<div class="right">${card}</div>` +
+    `</div><a class="close x" href="${back}" aria-label="Close" title="Close">${CLOSE_ICON}</a></div>` +
+    `<div class="panes"><div class="left">${card}</div>` +
+    `<div class="right">${chooser}${player}</div>` +
     `</div></div></div>`
   );
 }

@@ -107,7 +107,7 @@ test("the first proof video shows by default (no click-to-load); the modal has t
   assert.match(m![0], /<div class="panes"><div class="left">/);
   assert.doesNotMatch(html, /Load the proof|pvwait/);
   assert.equal((html.match(/<iframe /g) ?? []).length, 1);
-  assert.match(m![0], /<h2 id="done-task-1-t">What was done<\/h2><p class="subj">Budget<\/p>/);
+  assert.match(m![0], /What was done<\/h2><p class="subj">[\s\S]*?<span>Budget<\/span>/);
   // the description appears exactly once (header), never again in the panes
   assert.equal((m![0].match(/Cancel control added\./g) ?? []).length, 1);
   assert.match(m![0], /<div class="head">[\s\S]*Cancel control added\.[\s\S]*<div class="panes">/);
