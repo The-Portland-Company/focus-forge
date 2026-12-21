@@ -94,8 +94,30 @@ export function anchorId(value: string): string {
  * zinc-900 card surface, and the Inter font stack of app/layout.tsx. The app
  * default theme is neutral-dark, so this page is dark by default.
  */
+const DARK_TOKENS =
+  "color-scheme:dark;--background:#09090b;--foreground:#fafafa;--card:#18181b;--muted:#27272a;--border:#27272a;--muted-foreground:#a1a1aa;--accent:#e4e4e7;--ask:#1e293b;--ask-edge:#60a5fa;--done:#14231a;--done-edge:#4ade80;--need:#2a1608;--need-edge:#fb923c;--elink:#8ab4f8;--emark:rgba(250,204,21,.3);--mark:rgba(59,130,246,.32);--sh-sm:rgba(0,0,0,.35);--sh-lg:rgba(0,0,0,.6);--sh-tip:rgba(0,0,0,.45);--p-done-bg:#052e16;--p-done-bd:#166534;--p-done-fg:#4ade80;--p-prog-bg:#2e2106;--p-prog-bd:#854d0e;--p-prog-fg:#fbbf24;--p-wait-bg:#2e1306;--p-wait-bd:#9a3412;--p-wait-fg:#fb923c;--bar-prog:#fbbf24;--bar-wait:#fb923c";
+// Light set: every text/background pair is at least 4.5:1 (WCAG AA); the print rules reuse it.
+const LIGHT_TOKENS =
+  "color-scheme:light;--background:#fafafa;--foreground:#111;--card:#fff;--muted:#e4e4e7;--border:#d4d4d8;--muted-foreground:#52525b;--accent:#111;--ask:#eff6ff;--ask-edge:#2563eb;--done:#f0fdf4;--done-edge:#15803d;--need:#fff7ed;--need-edge:#c2410c;--elink:#1a56c4;--emark:#fde68a;--mark:rgba(59,130,246,.22);--sh-sm:rgba(0,0,0,.12);--sh-lg:rgba(0,0,0,.28);--sh-tip:rgba(0,0,0,.2);--p-done-bg:#dcfce7;--p-done-bd:#86efac;--p-done-fg:#166534;--p-prog-bg:#fef3c7;--p-prog-bd:#fcd34d;--p-prog-fg:#92400e;--p-wait-bg:#ffedd5;--p-wait-bd:#fdba74;--p-wait-fg:#9a3412;--bar-prog:#d97706;--bar-wait:#ea580c";
+
+/**
+ * The viewer's Forge profile preference (profiles.theme_preset) when it pins a
+ * mode, emitted as <html data-theme>. Anything else (system, null, legacy or
+ * unknown presets, anonymous viewer) leaves the OS setting in charge.
+ */
+export type ReportTheme = "light" | "dark";
+export function reportThemeFromPreset(preset: string | null | undefined): ReportTheme | null {
+  if (preset === "light" || preset === "neutral-light" || preset === "liquid-glass-light") return "light";
+  if (preset === "dark" || preset === "neutral-dark" || preset === "liquid-glass-dark") return "dark";
+  return null;
+}
+
 export const REPORT_CSS = `
-:root{color-scheme:dark;--background:#09090b;--foreground:#fafafa;--card:#18181b;--muted:#27272a;--border:#27272a;--muted-foreground:#a1a1aa;--accent:#e4e4e7;--radius:.5rem;--ask:#1e293b;--ask-edge:#60a5fa;--done:#14231a;--done-edge:#4ade80;--need:#2a1608;--need-edge:#fb923c;--elink:#8ab4f8;--emark:rgba(250,204,21,.3)}
+:root{--radius:.5rem;${DARK_TOKENS}}
+@media (prefers-color-scheme:dark){:root{${DARK_TOKENS}}}
+@media (prefers-color-scheme:light){:root{${LIGHT_TOKENS}}}
+html[data-theme=dark]{${DARK_TOKENS}}
+html[data-theme=light]{${LIGHT_TOKENS}}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
 body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
@@ -131,14 +153,14 @@ h3 a:hover{text-decoration:underline}
 .idb{display:inline-block;padding:.05rem .5rem;border-radius:99px;border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground);font-size:.75rem;font-weight:600;letter-spacing:.03em;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:middle}
 .pill{display:inline-flex;align-items:center;gap:.35rem;padding:.15rem .6rem;border-radius:99px;font-size:.78rem;font-weight:600;border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground);white-space:nowrap}
 .pill::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor}
-.pill.s-done{background:#052e16;border-color:#166534;color:#4ade80}
-.pill.s-in_progress{background:#2e2106;border-color:#854d0e;color:#fbbf24}
-.pill.s-waiting{background:#2e1306;border-color:#9a3412;color:#fb923c}
-.task progress{height:.35rem;margin-top:.5rem;color:#fbbf24}
-.s-in_progress progress::-webkit-progress-value{background:#fbbf24}
-.s-in_progress progress::-moz-progress-bar{background:#fbbf24}
-.s-waiting progress::-webkit-progress-value{background:#fb923c}
-.s-waiting progress::-moz-progress-bar{background:#fb923c}
+.pill.s-done{background:var(--p-done-bg);border-color:var(--p-done-bd);color:var(--p-done-fg)}
+.pill.s-in_progress{background:var(--p-prog-bg);border-color:var(--p-prog-bd);color:var(--p-prog-fg)}
+.pill.s-waiting{background:var(--p-wait-bg);border-color:var(--p-wait-bd);color:var(--p-wait-fg)}
+.task progress{height:.35rem;margin-top:.5rem;color:var(--bar-prog)}
+.s-in_progress progress::-webkit-progress-value{background:var(--bar-prog)}
+.s-in_progress progress::-moz-progress-bar{background:var(--bar-prog)}
+.s-waiting progress::-webkit-progress-value{background:var(--bar-wait)}
+.s-waiting progress::-moz-progress-bar{background:var(--bar-wait)}
 .asked,.did,.blk{padding:.6rem .8rem;border-radius:var(--radius);border-left:4px solid}
 .asked{background:var(--ask);border-color:var(--ask-edge)}
 .asked q{quotes:"\\201C" "\\201D";font-style:italic}
@@ -175,7 +197,7 @@ body:has(.modal :target){overflow:hidden}
 body:has(.task:target,.email:target) .modal.is-open{display:none}
 body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .modal .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.72)}
-.modal .sheet{position:relative;display:flex;flex-direction:column;width:100%;max-width:44rem;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.modal .sheet{position:relative;display:flex;flex-direction:column;width:100%;max-width:44rem;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 20px 60px var(--sh-lg)}
 .modal .head{display:flex;gap:1rem;justify-content:space-between;align-items:flex-start;padding:1rem 1.25rem;border-bottom:1px solid var(--border)}
 .modal .head h2{margin:0;padding:0;border:0;font-size:1.05rem;min-width:0}
 .modal .head .meta{margin:.2rem 0 0}
@@ -187,7 +209,7 @@ body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .msec{white-space:pre-wrap}
 .att{margin:1.5rem 0 .5rem;padding:.4rem 0 0;border:0;border-top:1px solid var(--border);font-size:.9rem;color:var(--muted-foreground)}
 .listed{margin:1.25rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
-mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2px var(--ask-edge);border-radius:3px;scroll-margin-top:4rem}
+mark{background:var(--mark);color:var(--foreground);box-shadow:0 0 0 2px var(--ask-edge);border-radius:3px;scroll-margin-top:4rem}
 .jump,.lti{display:inline-block;margin:.4rem .6rem 0 0;font-size:.85rem}
 .modal .sheet.wide{width:min(100%,72rem);max-width:100%;min-width:min(100%,22rem);min-height:min(100%,18rem);resize:both;overflow:auto}
 .modal .head h2.dh{display:flex;align-items:center;gap:.5rem}
@@ -196,6 +218,7 @@ mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2p
 .modal .head .subj{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.35rem 0 0;font-weight:600}
 .idc{cursor:pointer;user-select:all;-webkit-user-select:all}
 .idc:hover{border-color:var(--accent);color:var(--foreground)}
+.idc:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .plk{display:inline-flex;align-items:center;gap:.4rem;color:var(--foreground);text-decoration:none;overflow-wrap:anywhere}
 .plk:hover{text-decoration:underline}
@@ -220,7 +243,7 @@ mark{background:rgba(59,130,246,.32);color:var(--foreground);box-shadow:0 0 0 2p
 .steps li{margin:.3rem 0;padding-left:.2rem;line-height:1.6;font-size:.92rem;color:var(--foreground);overflow-wrap:anywhere}
 .steps li::marker{color:var(--muted-foreground);font-weight:600}
 .plink{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:1rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
-.ecard{display:block;margin:.75rem 0 0;padding:.75rem .9rem;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:.6rem;text-decoration:none;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.ecard{display:block;margin:.75rem 0 0;padding:.75rem .9rem;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:.6rem;text-decoration:none;box-shadow:0 1px 2px var(--sh-sm)}
 a.ecard:hover{border-color:var(--elink)}
 a.ecard:focus-visible{outline:2px solid var(--elink);outline-offset:2px}
 .ecard .eh{display:flex;align-items:center;gap:.4rem;font-size:.72rem;font-weight:600;color:var(--muted-foreground);margin:0 0 .5rem}
@@ -266,8 +289,12 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .appr button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .appr button[aria-pressed="true"],.appr .st.on{background:var(--done);border-color:var(--done-edge);color:var(--done-edge)}
 .appr .st{color:var(--muted-foreground)}
+.appr .spin{display:none;width:.8em;height:.8em;margin-right:.4rem;vertical-align:-.1em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:appr-spin .7s linear infinite}
+.appr button:active .spin,.appr button:focus:not(:focus-visible) .spin{display:inline-block}
+@keyframes appr-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.appr .spin{animation:none;border-right-color:currentColor;border-style:dotted}}
 .appr .st.on{color:var(--done-edge)}
-.appr .tip{position:absolute;left:0;bottom:calc(100% + .4rem);z-index:5;width:max-content;max-width:min(18rem,80vw);padding:.4rem .6rem;border-radius:var(--radius);background:var(--background);color:var(--foreground);border:1px solid var(--border);font-size:.78rem;line-height:1.35;overflow-wrap:anywhere;box-shadow:0 4px 14px rgba(0,0,0,.45);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .12s}
+.appr .tip{position:absolute;left:0;bottom:calc(100% + .4rem);z-index:5;width:max-content;max-width:min(18rem,80vw);padding:.4rem .6rem;border-radius:var(--radius);background:var(--background);color:var(--foreground);border:1px solid var(--border);font-size:.78rem;line-height:1.35;overflow-wrap:anywhere;box-shadow:0 4px 14px var(--sh-tip);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .12s}
 .appr .ctl:hover .tip,.appr .ctl:focus-within .tip{visibility:visible;opacity:1}
 @media (max-width:40rem){
 .modal{padding:.5rem}
@@ -280,7 +307,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .task>.cell.pillcell{padding-top:.1rem}
 }
 @media print{
-:root{color-scheme:light;--background:#fff;--foreground:#111;--card:#fff;--muted:#e4e4e7;--border:#d4d4d8;--muted-foreground:#52525b;--accent:#111;--ask:#eff6ff;--ask-edge:#2563eb;--done:#f0fdf4;--done-edge:#16a34a;--need:#fff7ed;--need-edge:#c2410c;--elink:#1a56c4;--emark:#fde68a}
+:root,html[data-theme]{${LIGHT_TOKENS};--background:#fff}
 body{background:#fff}
 .task,.email,.need{break-inside:avoid}
 .modal{display:none!important}
@@ -537,7 +564,7 @@ function idCopy(task: ReportTask, fallback: string): string {
   const short = shortTaskId(task.id);
   const label = short ? `#${short}` : fallback;
   return label
-    ? `<span class="idb idc" title="Copy ID">${escapeHtml(label)}</span><span class="sr">Click the ID to select it, then copy it.</span>`
+    ? `<span class="idb idc" tabindex="0" title="Copy ID">${escapeHtml(label)}</span><span class="sr">Click the ID to select it, then copy it.</span>`
     : "";
 }
 
@@ -743,7 +770,7 @@ function approvalCell(task: ReportTask, ctx: ApprCtx): string {
       `<input type="hidden" name="op" value="approve"><input type="hidden" name="task" value="${escapeHtml(task.id)}">` +
       `<input type="hidden" name="side" value="${side}"><input type="hidden" name="value" value="${entry ? "0" : "1"}">` +
       `<input type="hidden" name="a" value="${escapeHtml(a)}"><input type="hidden" name="csrf" value="${escapeHtml(ctx.csrf!)}">` +
-      `<button type="submit" aria-pressed="${entry ? "true" : "false"}"${entry ? ` aria-describedby="${tipId}"` : ""}>${label}</button></form>${tip}</div>`
+      `<button type="submit" aria-pressed="${entry ? "true" : "false"}"${entry ? ` aria-describedby="${tipId}"` : ""}><span class="spin" aria-hidden="true"></span>${label}</button></form>${tip}</div>`
     );
   }).join("");
   return `<div class="cell appr"><span class="lab">Approvals</span>${controls}</div>`;
@@ -800,6 +827,8 @@ export interface RenderOpts {
   done?: string | null;
   /** Enables the approval toggles: the report's raw URL token and the viewer-bound CSRF value. Absent = read-only. */
   approve?: { token: string; csrf: string } | null;
+  /** The signed-in viewer's pinned Forge theme; absent = follow the OS (prefers-color-scheme). */
+  theme?: ReportTheme | null;
 }
 
 export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): string {
@@ -904,9 +933,9 @@ export function renderReportHtml(report: ClientReport, opts: RenderOpts = {}): s
   // protected]" (and injecting its decode script). Addresses are already
   // scrubbed from every email body, so there is nothing for it to rewrite.
   return (
-    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">` +
+    `<!DOCTYPE html><html lang="en"${opts.theme ? ` data-theme="${opts.theme}"` : ""}><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-    `<meta name="color-scheme" content="dark light">` +
+    `<meta name="color-scheme" content="light dark">` +
     // "same-origin" (not "no-referrer"): see headers.ts. "no-referrer" would make
     // the approval form's same-origin POST send Origin: null, which sameOrigin()
     // rejects. The cross-origin proof requests (img/iframe) still carry no referrer

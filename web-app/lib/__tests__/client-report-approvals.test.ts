@@ -294,7 +294,7 @@ test("render: an approved side shows a pressed button, a toggle-off value and a 
     report({ approvals: { [T1]: { tpc: { by: 'Ricky <b>"K"</b>', at: "2026-12-17T20:42:00Z" } } } }),
     { approve: OPEN },
   );
-  assert.match(html, /aria-pressed="true"[^>]*>&#10003; Approved by TPC/);
+  assert.match(html, /aria-pressed="true"[^>]*><span class="spin" aria-hidden="true"></span>&#10003; Approved by TPC/);
   assert.match(html, /<span class="tip" role="tooltip" id="tip-task-1-tpc">Approved by Ricky &lt;b&gt;&quot;K&quot;&lt;\/b&gt; &middot; 17 Dec 2026, 12:42 PM PST<\/span>/);
   assert.doesNotMatch(html, /<b>/);
   assert.match(html, /name="value" value="0"/);

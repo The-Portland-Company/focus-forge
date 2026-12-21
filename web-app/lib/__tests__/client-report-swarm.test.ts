@@ -133,9 +133,11 @@ test("Done pill is green everywhere: row and modals use the same pill class set"
   const modal = /<div class="modal is-open" id="done-task-1"[\s\S]*?<div class="panes">/.exec(html)![0];
   assert.doesNotMatch(modal, />Done</);
   assert.match(modal, /<dt>Completed<\/dt><dd><span class="pill s-done">[^<]*20\d\d[^<]*<\/span><\/dd>/);
-  assert.match(REPORT_CSS, /\.pill\.s-done\{background:#052e16;border-color:#166534;color:#4ade80\}/);
-  assert.match(REPORT_CSS, /\.pill\.s-in_progress\{[^}]*#fbbf24/);
-  assert.match(REPORT_CSS, /\.pill\.s-waiting\{[^}]*#fb923c/);
+  // Pill colours are theme tokens now; the dark set keeps the original green/amber/orange.
+  assert.match(REPORT_CSS, /\.pill\.s-done\{background:var\(--p-done-bg\);border-color:var\(--p-done-bd\);color:var\(--p-done-fg\)\}/);
+  assert.match(REPORT_CSS, /--p-done-bg:#052e16;--p-done-bd:#166534;--p-done-fg:#4ade80/);
+  assert.match(REPORT_CSS, /--p-prog-fg:#fbbf24/);
+  assert.match(REPORT_CSS, /--p-wait-fg:#fb923c/);
   assert.doesNotMatch(REPORT_CSS, /\.s-done \.pill/);
   const r = report("");
   assert.equal(statusPill(r.groups[0].tasks[0]), '<span class="pill s-done">Done</span>');

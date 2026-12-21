@@ -80,7 +80,7 @@ test("done modal header: title, subject, ID badge, description, dates row; no Do
   const m = /<div class="modal is-open" id="done-task-1"[\s\S]*?<div class="panes">/.exec(html)![0];
   const order = [
     'What was done</h2>',
-    '<span class="idb idc" title="Copy ID">#9F3C2A1B</span>',
+    '<span class="idb idc" tabindex="0" title="Copy ID">#9F3C2A1B</span>',
     '<a class="plk" href="?done=1"',
     '<span>Hours on the front page</span>',
     '<div class="did">Hours shown.</div>',
@@ -102,7 +102,7 @@ test("done modal: id left of the title-permalink, X close, email pane left, them
   const html = strip(renderReportHtml(report(), { done: "1" }));
   const m = /<div class="modal is-open" id="done-task-1"[\s\S]*$/.exec(html)![0];
   assert.match(m, /<h2 class="dh" id="done-task-1-t"><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg>What was done<\/h2>/);
-  assert.match(m, /<p class="subj"><span class="idb idc" title="Copy ID">#9F3C2A1B<\/span><span class="sr">[^<]*<\/span><a class="plk" href="\?done=1" aria-label="Link to this item: Hours on the front page"[^>]*><svg/);
+  assert.match(m, /<p class="subj"><span class="idb idc" tabindex="0" title="Copy ID">#9F3C2A1B<\/span><span class="sr">[^<]*<\/span><a class="plk" href="\?done=1" aria-label="Link to this item: Hours on the front page"[^>]*><svg/);
   assert.doesNotMatch(m, /Link to this item<\/a>/);
   assert.match(m, /<a class="close x" href="#task-1" aria-label="Close" title="Close"><svg/);
   assert.doesNotMatch(m, />Close</);
