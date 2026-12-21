@@ -26,6 +26,12 @@ export interface OrgMediaStorageStored {
   label?: string;
   /** encryptMailboxCredentials({ token }) — the Snap Shoot Share tpc_live_ token. */
   tokenCipher?: string;
+  /**
+   * Account Center client id minted by register-from-Forge. This is the local
+   * org <-> client_id link. TODO(H2): the TPC-Auth-sub <-> client_id ledger
+   * bridge attaches here (separate part; not implemented in H1).
+   */
+  clientId?: string;
   updatedAt?: string;
 }
 
@@ -36,6 +42,8 @@ export interface OrgMediaStorageStatus {
   label: string;
   /** True once a token has been stored for this org. */
   configured: boolean;
+  /** Account Center client id when registered via Forge (not a secret). */
+  clientId: string | null;
   updatedAt: string | null;
 }
 
@@ -56,6 +64,7 @@ export function toStatus(raw: unknown): OrgMediaStorageStatus {
         : DEFAULT_SSS_ENDPOINT,
     label: typeof doc.label === "string" ? doc.label : "",
     configured: typeof doc.tokenCipher === "string" && doc.tokenCipher.length > 0,
+    clientId: typeof doc.clientId === "string" && doc.clientId ? doc.clientId : null,
     updatedAt: typeof doc.updatedAt === "string" ? doc.updatedAt : null,
   };
 }
@@ -66,7 +75,12 @@ export function toStatus(raw: unknown): OrgMediaStorageStatus {
  * re-entering the token); a non-blank `token` replaces it.
  */
 export function buildStoredDoc(
-  body: { endpoint?: unknown; label?: unknown; token?: unknown },
+  body: {
+    endpoint?: unknown;
+    label?: unknown;
+    token?: unknown;
+    clientId?: unknown;
+  },
   previousRaw: unknown,
 ): OrgMediaStorageStored {
   const previous = asDoc(previousRaw);
@@ -80,11 +94,22 @@ export function buildStoredDoc(
   if (typeof body.token === "string" && body.token.trim()) {
     tokenCipher = encryptMailboxCredentials({ token: body.token.trim() });
   }
+  // register-from-Forge supplies the new clientId alongside its token. A
+  // hand-pasted replacement token has no known client, so the old (now
+  // possibly wrong) link is dropped; label-only edits keep the existing link.
+  const tokenReplaced = typeof body.token === "string" && !!body.token.trim();
+  const clientId =
+    typeof body.clientId === "string" && body.clientId.trim()
+      ? body.clientId.trim()
+      : tokenReplaced
+        ? undefined
+        : previous.clientId;
   return {
     provider: "snap-shoot-share",
     endpoint,
     label,
     ...(tokenCipher ? { tokenCipher } : {}),
+    ...(clientId ? { clientId } : {}),
     updatedAt: new Date().toISOString(),
   };
 }
