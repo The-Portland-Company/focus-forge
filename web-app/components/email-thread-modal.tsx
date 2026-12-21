@@ -57,6 +57,7 @@ import { FloatingPanel } from "@/components/floating-panel";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
 import { Tooltip } from "@/components/tooltip";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import { EmailSignatureContent } from "@/components/email-signature-content";
 import { resolveAttachmentUrl } from "@/lib/email-inbox/attachments";
 import {
@@ -2654,6 +2655,7 @@ export function EmailThreadModal({
                                       </button>
                                     </Tooltip>
                                     <TaskSourceIcon source={(task as any).source} sourceUrl={(task as any).sourceUrl} />
+<UnauthenticatedBadge task={(task as any)} />
                                     <span
                                       className={cn(
                                         "min-w-0 flex-1 truncate",

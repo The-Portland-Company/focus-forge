@@ -23,6 +23,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import type {
   TimeTrackingBootstrap,
   TimeTrackingEntry,
@@ -643,6 +644,7 @@ export function TimeTrackingView() {
                           }
                         />
                         <TaskSourceIcon source={(task as any).source} sourceUrl={(task as any).sourceUrl} />
+<UnauthenticatedBadge task={(task as any)} />
                         <span>{task.name}</span>
                       </label>
                     );

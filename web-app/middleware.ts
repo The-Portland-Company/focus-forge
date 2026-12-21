@@ -238,6 +238,16 @@ export async function middleware(request: NextRequest) {
     return notFoundResponse() as NextResponse;
   }
 
+  // Email unsubscribe confirm page (/unsubscribe/<sealed token>): GET shows the
+  // confirm button, POST suppresses. Token-gated inside the route, which sets
+  // its own strict headers.
+  if (pathname.startsWith("/unsubscribe/")) {
+    if (/^\/unsubscribe\/[^/]+\/?$/.test(pathname) && (request.method === "GET" || request.method === "POST")) {
+      return NextResponse.next();
+    }
+    return notFoundResponse() as NextResponse;
+  }
+
   // Check if the route is public
   const isPublicRoute = publicRoutes.some((route) =>
     pathname.startsWith(route),

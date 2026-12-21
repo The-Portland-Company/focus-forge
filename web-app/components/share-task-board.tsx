@@ -7,6 +7,7 @@ import { ShareSupplyPanel } from "./share-supply-panel";
 import { SupplyLine } from "./supply-line";
 import { taskDisplayName } from "@/lib/supply";
 import { TaskSourceIcon } from "./task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 
 interface ShareTask {
   id: string;
@@ -161,6 +162,7 @@ export function ShareTaskBoard({
             )}
           </button>
           <TaskSourceIcon source={task.source} sourceUrl={task.sourceUrl} />
+<UnauthenticatedBadge task={task} />
           <span
             className={
               task.completed

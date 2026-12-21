@@ -97,6 +97,7 @@ export const verifyMobileAccessToken = async (authHeader: string | null) => {
     ok: true as const,
     accessToken,
     user: data.user,
+    authKind: 'jwt' as const,
   }
 }
 
@@ -178,6 +179,7 @@ const verifyTpcAccessToken = async (
     user: userFromForgeProfile(profile),
     tpcClientId: clientId,
     tpcSource: sourceForTpcClientId(clientId),
+    authKind: 'tpc' as const,
   }
 }
 
@@ -248,6 +250,7 @@ export const verifyMobileAccessTokenOrPat = async (
     ok: true as const,
     accessToken: token,
     user: authUserResult.user,
+    authKind: 'pat' as const,
   }
 }
 
@@ -283,6 +286,7 @@ export const verifyMobileAccessTokenOrPatOrCookie = async (
     user: userFromForgeProfile(viewer.user),
     tpcClientId: null,
     tpcSource: null,
+    authKind: 'cookie' as const,
   }
 }
 

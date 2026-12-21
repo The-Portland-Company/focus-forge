@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { COMPLETION_BLOCKED_CODE, COMPLETION_BLOCKED_MESSAGE, isTaskWriteBlocked } from '@/lib/devnotes-unauth'
 import { withAuth, createApiResponse, createErrorResponse } from '@/lib/api/auth'
 
 // GET /api/sync/tasks/[id] - Get single task
@@ -52,6 +53,19 @@ export async function PUT(
         updateData.completedAt = null
       }
       
+      if (
+        await isTaskWriteBlocked(supabase, id, {
+          completing: body.completed === true,
+          touchesMeta:
+            body.devnotes_meta !== undefined || body.devnotesMeta !== undefined,
+        })
+      ) {
+        return createErrorResponse(
+          `${COMPLETION_BLOCKED_CODE}: ${COMPLETION_BLOCKED_MESSAGE}`,
+          409,
+        )
+      }
+
       const { data: task, error } = await supabase
         .from('tasks')
         .update(updateData)
@@ -127,6 +141,13 @@ export async function POST(
   return withAuth(request, async (req, userId) => {
     const supabase = await createClient()
     
+    if (await isTaskWriteBlocked(supabase, id, { completing: true })) {
+      return createErrorResponse(
+        `${COMPLETION_BLOCKED_CODE}: ${COMPLETION_BLOCKED_MESSAGE}`,
+        409,
+      )
+    }
+
     const { data: task, error } = await supabase
       .from('tasks')
       .update({

@@ -20,7 +20,7 @@ type GoalRow = {
 };
 
 type PlanRow = { id: string; name: string; updated_at: string };
-type TaskRow = { id: string; name: string; completed: boolean; source?: string | null; source_url?: string | null };
+type TaskRow = { id: string; name: string; completed: boolean; source?: string | null; source_url?: string | null; devnotes_meta?: string | null };
 
 async function loadGoal(id: string) {
   const viewer = await getViewer();
@@ -52,7 +52,7 @@ async function loadGoal(id: string) {
       .order("created_at", { ascending: true }),
     supabase
       .from("tasks")
-      .select("id,name,completed,source,source_url")
+      .select("id,name,completed,source,source_url,devnotes_meta")
       .eq("goal_id", id)
       .is("deleted_at", null)
       // tasks has no order_index; ordering by it failed the query and
@@ -145,6 +145,7 @@ export default async function GoalRoutePage(props: {
                   completed={t.completed}
                   source={t.source}
                   sourceUrl={t.source_url}
+                  devnotesMeta={t.devnotes_meta}
                 />
               ))}
             </ul>

@@ -13,6 +13,7 @@ import {
 } from "@/lib/supply";
 import { SupplyTotal } from "@/components/supply-total";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 
 type SupplyRow = SupplyLike & { id: string; name: string; source?: string | null; sourceUrl?: string | null };
 
@@ -52,6 +53,7 @@ export function ShareSupplyPanel({ items }: { items: SupplyRow[] }) {
                   }`}
                 >
                   <TaskSourceIcon source={item.source} sourceUrl={item.sourceUrl} />
+<UnauthenticatedBadge task={item} />
                   {item.name}
                 </span>
                 <span

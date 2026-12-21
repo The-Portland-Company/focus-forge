@@ -17,6 +17,7 @@ import { SnoozePopover } from "@/components/snooze-popover";
 import { Tooltip } from "@/components/tooltip";
 import { DominoBadge } from "@/components/domino-badge";
 import { TaskSourceIcon } from "@/components/task-source-icon";
+import { UnauthenticatedBadge } from "@/components/unauthenticated-badge";
 import { normalizeInboxActionTitle } from "@/components/email-work-list";
 import {
   Dialog,
@@ -308,6 +309,7 @@ export function DailyPlanCard({
         <div className="flex items-center gap-2">
           <ListChecks className="h-4 w-4 text-theme-primary" />
           <TaskSourceIcon source={(currentContext?.task as any)?.source} sourceUrl={(currentContext?.task as any)?.sourceUrl} />
+<UnauthenticatedBadge task={currentContext?.task} />
           <span className="text-base font-medium text-white">
             {currentContext?.task?.name || "Task"}
           </span>
