@@ -4,6 +4,7 @@ import {
   type AccountCenterOptions,
 } from "@/lib/account-center/client";
 import { buildStoredDoc, type OrgMediaStorageStored } from "./config";
+import { linkLedger, type BridgeOptions } from "./ledger-bridge";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -25,13 +26,16 @@ export async function startRegistration(
  * the SAME buildStoredDoc path used by hand-paste (AES-256-GCM via
  * encryptMailboxCredentials), and the client_id is linked to the org.
  *
- * TODO(H2): after this link is stored, the TPC-Auth-sub <-> client_id ledger
- * bridge is created by the separate H2 part. Do not add it here.
+ * H2 ledger bridge: once the client_id is known, the TPC-Auth-sub <-> client_id
+ * <-> org mapping is created in TPC Auth using the admin's own access token
+ * (`link`). It never fails registration: with no token or on any error the
+ * document carries ledgerLink.state = "pending_sub".
  */
 export async function completeRegistration(
   body: { email?: unknown; code?: unknown; name?: unknown },
   previousRaw: unknown,
   opts: AccountCenterOptions = {},
+  link?: { orgId: string; accessToken?: string | null; bridge?: BridgeOptions },
 ): Promise<OrgMediaStorageStored> {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const code = typeof body.code === "string" ? body.code.trim() : "";
@@ -42,5 +46,11 @@ export async function completeRegistration(
     { email, code, ...(name ? { name } : {}) },
     opts,
   );
-  return buildStoredDoc({ token, clientId, label: name || undefined }, previousRaw);
+  const ledgerLink = link
+    ? await linkLedger({ orgId: link.orgId, clientId, accessToken: link.accessToken }, link.bridge)
+    : undefined;
+  return buildStoredDoc(
+    { token, clientId, label: name || undefined, ...(ledgerLink ? { ledgerLink } : {}) },
+    previousRaw,
+  );
 }

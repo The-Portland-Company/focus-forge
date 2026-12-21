@@ -8,6 +8,7 @@ import {
   startRegistration,
 } from "@/lib/media-storage/register";
 import { AccountCenterError } from "@/lib/account-center/client";
+import { getSessionAccessToken } from "@/lib/auth/tpc-session";
 
 /**
  * Register-from-Forge for the org's Snap Shoot Share account.
@@ -49,6 +50,8 @@ export async function POST(request: Request, props: Ctx) {
     const doc = await completeRegistration(
       body,
       (existing as { media_storage?: unknown }).media_storage,
+      {},
+      { orgId: id, accessToken: await getSessionAccessToken() },
     );
     const { data, error } = await admin
       .from("organizations")

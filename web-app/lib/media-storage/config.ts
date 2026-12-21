@@ -1,3 +1,4 @@
+import type { LedgerLink } from "./ledger-bridge";
 import {
   encryptMailboxCredentials,
   decryptMailboxCredentials,
@@ -28,10 +29,15 @@ export interface OrgMediaStorageStored {
   tokenCipher?: string;
   /**
    * Account Center client id minted by register-from-Forge. This is the local
-   * org <-> client_id link. TODO(H2): the TPC-Auth-sub <-> client_id ledger
-   * bridge attaches here (separate part; not implemented in H1).
+   * org <-> client_id link.
    */
   clientId?: string;
+  /**
+   * H2 ledger bridge state for the TPC-Auth-sub <-> client_id mapping (the
+   * mapping itself lives in TPC Auth). `pending_sub` = org <-> client_id is
+   * known but the sub half is not recorded yet.
+   */
+  ledgerLink?: LedgerLink;
   updatedAt?: string;
 }
 
@@ -80,6 +86,7 @@ export function buildStoredDoc(
     label?: unknown;
     token?: unknown;
     clientId?: unknown;
+    ledgerLink?: LedgerLink;
   },
   previousRaw: unknown,
 ): OrgMediaStorageStored {
@@ -104,12 +111,17 @@ export function buildStoredDoc(
       : tokenReplaced
         ? undefined
         : previous.clientId;
+  // The ledger link belongs to a specific client: keep it only while the
+  // client is unchanged, and let a caller supply a fresh one.
+  const ledgerLink =
+    body.ledgerLink ?? (clientId && clientId === previous.clientId ? previous.ledgerLink : undefined);
   return {
     provider: "snap-shoot-share",
     endpoint,
     label,
     ...(tokenCipher ? { tokenCipher } : {}),
     ...(clientId ? { clientId } : {}),
+    ...(ledgerLink ? { ledgerLink } : {}),
     updatedAt: new Date().toISOString(),
   };
 }
