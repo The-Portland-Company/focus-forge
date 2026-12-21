@@ -144,7 +144,7 @@ test("Done pill is green everywhere: row and modals use the same pill class set"
 // ---- email card ---------------------------------------------------------------------
 
 // The card up to (not including) its own closing tag: it is followed by .right, .panes, .sheet, .modal.
-const card = (html: string) => /<div class="ecard">[\s\S]*?(?=<\/div>(?:<\/div>){4})/.exec(html)![0];
+const card = (html: string) => /<div class="ecard">[\s\S]*?(?=<\/div><\/div><div class="right">)/.exec(html)![0];
 
 test("email card: Gmail label only for a Gmail mailbox; shows the full transcript with the request marked; no address", () => {
   const gm = strip(renderReportHtml(report(`Proof video: ${VID}`, { provider: "gmail" })));
@@ -184,7 +184,7 @@ test("transcript is the same rendering as the full-email modal, scrolls in a bou
   assert.match(html, /<a class="jump" href="\?done=1&amp;proof=task-1\.0#dmk-task-1">See what was done<\/a>/);
   // the same body text appears in the ask modal and in the card
   const ask = /<div class="mbody">([\s\S]*?)<\/div><\/div><\/div>/.exec(html)![1];
-  const inCard = /<div class="etx"[^>]*>([\s\S]*?<\/div>)(?:<\/div>){6}/.exec(html)![1];
+  const inCard = /<div class="etx"[^>]*>([\s\S]*?<\/div>)(?:<\/div>){3}<div class="right">/.exec(html)![1];
   assert.equal(ask.replace(/id="mk-/g, 'id="X-') + "</div>", inCard.replace(/id="dmk-/g, 'id="X-'));
 });
 
@@ -209,7 +209,7 @@ test("page weight: past the budget only the server-selected done modal carries t
   assert.ok((none.match(/href="#done-task-\d+"[^>]*>What was done/g) ?? []).length >= 1, "excerpt-card openers fall back to the modal id");
   // a selected modal always has its transcript, even past the budget, and the opener fragment still resolves
   const sel = strip(renderReportHtml(r, { done: "30", proof: { anchor: "task-30", index: 0 } }));
-  assert.match(/<div class="modal is-open" id="done-task-30"[\s\S]*$/.exec(sel)![0], /<div class="right"><div class="ecard">[\s\S]*<div class="etx"/);
+  assert.match(/<div class="modal is-open" id="done-task-30"[\s\S]*$/.exec(sel)![0], /<div class="left"><div class="ecard">[\s\S]*<div class="etx"/);
   assert.match(sel, /id="dmk-task-30"/);
 });
 
@@ -266,9 +266,9 @@ test("server-rendered open modal: is-open class, close link back to the bare URL
   assert.match(done, /<div class="modal is-open" id="done-task-1"/);
   assert.doesNotMatch(done, /<div class="modal is-open" id="ask-task-1"/);
   const dm = /<div class="modal is-open" id="done-task-1"[\s\S]*?<\/div><\/div><\/div><\/div>/.exec(done)![0];
-  assert.match(dm, /<a class="close" href="#task-1">Close<\/a>/);
+  assert.match(dm, /<a class="close x" href="#task-1" aria-label="Close" title="Close"><svg/);
   assert.match(dm, /<a class="backdrop" href="#task-1"/);
-  assert.match(dm, /<a class="lti" href="\?done=1&amp;proof=task-1\.0">Link to this item<\/a>/);
+  assert.match(dm, /<a class="plk" href="\?done=1&amp;proof=task-1\.0" aria-label="Link to this item: [^"]*"/); // the title is the permalink
   const ask = strip(renderReportHtml(r, { ask: "1" }));
   assert.match(ask, /<div class="modal is-open" id="ask-task-1"/);
   assert.match(ask, /<a class="lti" href="\?ask=1">Link to this item<\/a>/);

@@ -79,9 +79,10 @@ test("done modal header: title, subject, ID badge, description, dates row; no Do
   const html = strip(renderReportHtml(report(), { done: "1" }));
   const m = /<div class="modal is-open" id="done-task-1"[\s\S]*?<div class="panes">/.exec(html)![0];
   const order = [
-    '<h2 id="done-task-1-t">What was done</h2>',
-    '<p class="subj">Hours on the front page</p>',
-    '<span class="idb" title="Task ID">#9F3C2A1B</span>',
+    'What was done</h2>',
+    '<span class="idb idc" title="Copy ID">#9F3C2A1B</span>',
+    '<a class="plk" href="?done=1"',
+    '<span>Hours on the front page</span>',
     '<div class="did">Hours shown.</div>',
     "<dt>Requested</dt><dd>Dec. 12th, 2026</dd>",
     "<dt>Task created</dt><dd>Dec. 12th, 2026 1:06 PM</dd>",
@@ -95,6 +96,26 @@ test("done modal header: title, subject, ID badge, description, dates row; no Do
   // dates are no longer in the body panes
   const body = html.slice(html.indexOf('<div class="panes">', html.indexOf('id="done-task-1"')));
   assert.doesNotMatch(body.slice(0, body.indexOf('<div class="modal') < 0 ? undefined : body.indexOf('<div class="modal')), /<dl class="dates/);
+});
+
+test("done modal: id left of the title-permalink, X close, email pane left, themed email, resizable, zero-JS", () => {
+  const html = strip(renderReportHtml(report(), { done: "1" }));
+  const m = /<div class="modal is-open" id="done-task-1"[\s\S]*$/.exec(html)![0];
+  assert.match(m, /<h2 class="dh" id="done-task-1-t"><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg>What was done<\/h2>/);
+  assert.match(m, /<p class="subj"><span class="idb idc" title="Copy ID">#9F3C2A1B<\/span><span class="sr">[^<]*<\/span><a class="plk" href="\?done=1" aria-label="Link to this item: Hours on the front page"[^>]*><svg/);
+  assert.doesNotMatch(m, /Link to this item<\/a>/);
+  assert.match(m, /<a class="close x" href="#task-1" aria-label="Close" title="Close"><svg/);
+  assert.doesNotMatch(m, />Close</);
+  assert.match(m, /<a class="backdrop" href="#task-1"/);
+  assert.ok(m.indexOf('<div class="left"><div class="ecard"') > 0, "email card is the left pane");
+  assert.ok(m.indexOf('<div class="left">') < m.indexOf('<div class="right">'));
+  assert.match(m.slice(m.indexOf('<div class="right">')), /<iframe|<img/);
+  assert.match(REPORT_CSS, /\.modal \.sheet\.wide\{[^}]*resize:both;overflow:auto\}/);
+  assert.match(REPORT_CSS, /\.idc\{cursor:pointer;user-select:all/);
+  const ecss = REPORT_CSS.slice(REPORT_CSS.indexOf(".ecard{display:block"), REPORT_CSS.indexOf(".chips{"));
+  assert.doesNotMatch(ecss, /#(fafafa|202124|3c4043|5f6368|dadce0|e8eaed)\b/i, "email card uses theme tokens, not hardcoded light colours");
+  assert.match(ecss, /background:var\(--card\)/);
+  assert.doesNotMatch(strip(html), /<script|\son[a-z]+=/i);
 });
 
 test("task description appears once in the done modal (header only), not under the video", () => {
@@ -119,7 +140,7 @@ test("list row shows the badge with the real task id; anchors and the gate are u
 test("proof shows without a click and the email card keeps a top-right open icon", () => {
   const html = strip(renderReportHtml(report()));
   assert.doesNotMatch(html, /Load the proof/);
-  const m = /<div class="modal" id="done-task-1"[\s\S]*?<div class="right">/.exec(html)![0];
+  const m = /<div class="modal" id="done-task-1"[\s\S]*$/.exec(html)![0];
   assert.match(m, /<iframe src="[^"]+"[^>]*loading="lazy"/);
   assert.match(m, /<h3 class="stt">Steps in this video<\/h3>/);
   assert.match(html, /<div class="ecard"><a class="eopen" href="\?ask=1" aria-label="Open full email" title="Open full email"><svg/);
