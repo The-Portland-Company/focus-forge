@@ -3,6 +3,10 @@ import { sendEmailMessage } from "@/lib/email";
 import { getRichTextPreview, richTextToPlainText } from "@/lib/rich-text";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { getProjectOrgIds } from "@/lib/db/project-orgs";
+import {
+  isDevnoteTask,
+  notifyAllDevnoteCreated,
+} from "@/lib/notifications/devnote-notify";
 
 type ProfileRow = {
   id: string;
@@ -20,6 +24,9 @@ type TaskRow = {
   project_id: string | null;
   assigned_to: string | null;
   created_by: string | null;
+  devnotes_meta?: string | null;
+  section_id?: string | null;
+  parent_id?: string | null;
 };
 
 type ProjectRow = {
@@ -287,7 +294,9 @@ async function fetchTaskContext(taskId: string) {
   const admin = getAdminClient();
   const { data: task, error: taskError } = await admin
     .from("tasks")
-    .select("id,name,description,project_id,assigned_to,created_by")
+    .select(
+      "id,name,description,project_id,assigned_to,created_by,devnotes_meta,section_id,parent_id",
+    )
     .eq("id", taskId)
     .single();
 
@@ -749,6 +758,24 @@ export async function sendTaskCreatedNotification(options: {
     const { task, project, organization } = await fetchTaskContext(
       options.taskId,
     );
+
+    // DevNotes reports notify every distinct active project member (direct and
+    // via org), minus per-scope unsubscribes, instead of the assignee only.
+    if (isDevnoteTask(task)) {
+      const actorProfiles = await fetchProfilesByIds([options.actorUserId]);
+      const result = await notifyAllDevnoteCreated({
+        task,
+        projectName: project?.name || null,
+        organizationId: project?.organization_id || null,
+        organizationName: organization?.name || null,
+        taskLink: getTaskLink(task.project_id),
+        fallbackReporterName: getProfileDisplayName(
+          actorProfiles.get(options.actorUserId),
+        ),
+      });
+      console.info("DevNote notify-all", { taskId: task.id, ...result });
+      return;
+    }
 
     // Only notify when the task is assigned to someone — and only that assignee
     // — and never the actor who created/assigned the task (no self-notify).
