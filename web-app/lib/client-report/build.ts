@@ -414,9 +414,9 @@ export function buildReport(input: {
       // (tasks are sometimes logged after the work was done). Not done = dash.
       createdOn: parsed.createdOn ?? laDay(t.created_at),
       completedOn: t.completed ? parsed.completedOn ?? laDay(t.completed_at) : null,
-      requestedAt: parsed.askedOn ? null : msg?.at ?? null,
-      createdAt: parsed.createdOn ? null : t.created_at ?? null,
-      completedAt: t.completed && !parsed.completedOn ? t.completed_at ?? null : null,
+      requestedAt: !parsed.askedOn || laDay(msg?.at) === parsed.askedOn ? msg?.at ?? null : null,
+      createdAt: !parsed.createdOn || laDay(t.created_at) === parsed.createdOn ? t.created_at ?? null : null,
+      completedAt: t.completed && (!parsed.completedOn || laDay(t.completed_at) === parsed.completedOn) ? t.completed_at ?? null : null,
       clientWording: parsed.clientWording,
       proof: parsed.proof,
       // A completed task never asks the client anything.

@@ -211,11 +211,22 @@ body:has(.task:target,.email:target):has(.modal.is-open){overflow:auto}
 .listed{margin:1.25rem 0 0;font-size:.85rem;color:var(--muted-foreground)}
 mark{background:var(--mark);color:var(--foreground);box-shadow:0 0 0 2px var(--ask-edge);border-radius:3px;scroll-margin-top:4rem}
 .jump,.lti{display:inline-block;margin:.4rem .6rem 0 0;font-size:.85rem}
-.modal .sheet.wide{width:min(100%,72rem);max-width:100%;min-width:min(100%,22rem);min-height:min(100%,18rem);resize:both;overflow:auto}
+.modal .sheet.wide{width:min(100%,72rem);max-width:100%;min-width:min(100%,22rem);height:auto;min-height:min(100%,8rem);resize:both;overflow:auto}
 .modal .head h2.dh{display:flex;align-items:center;gap:.5rem}
 .modal .head h2.dh svg{width:1.25rem;height:1.25rem;flex:none;color:var(--muted-foreground)}
 .modal .head .hmain{min-width:0;flex:1}
 .modal .head .subj{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.35rem 0 0;font-weight:600}
+.idw{position:relative;display:inline-block}
+.idw .tip,.jt .tip{position:absolute;left:0;top:calc(100% + .3rem);z-index:6;width:max-content;max-width:min(22rem,calc(100vw - 3rem));padding:.4rem .6rem;border-radius:var(--radius);background:var(--background);color:var(--foreground);border:1px solid var(--border);font-size:.78rem;line-height:1.35;font-weight:500;overflow-wrap:anywhere;box-shadow:0 4px 14px var(--sh-tip);visibility:hidden;opacity:0;pointer-events:none;transition:opacity .12s}
+.idw .tip::before{content:"";position:absolute;left:0;right:0;top:-.4rem;height:.4rem}
+.idw .idtip{pointer-events:auto;user-select:all;-webkit-user-select:all}
+.idw:hover .tip,.idw:focus-within .tip,.jt:hover .tip,.jt:focus-within .tip{visibility:visible;opacity:1}
+.jt{position:relative;display:inline-block;flex:none}
+.jmp{display:inline-flex;align-items:center;justify-content:center;width:1.9rem;height:1.9rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--muted);color:var(--muted-foreground)}
+.jmp:hover{border-color:var(--accent);color:var(--foreground)}
+.jmp svg{width:1.1rem;height:1.1rem}
+.modal .head .jrow{display:flex;align-items:flex-start;gap:.6rem}
+.modal .head .jrow h2{flex:1}
 .idc{cursor:pointer;user-select:all;-webkit-user-select:all}
 .idc:hover{border-color:var(--accent);color:var(--foreground)}
 .idc:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -274,7 +285,6 @@ a.ecard:focus-visible{outline:2px solid var(--elink);outline-offset:2px}
 .pvp .open{display:inline-block;margin:.35rem 0 0;font-size:.85rem}
 .pvp .steps:first-child{margin-top:0}
 @media (min-width:48rem){
-.modal .sheet.wide{height:calc(100dvh - 2rem)}
 .panes{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);overflow:hidden;flex:1}
 .panes>div{overflow:auto;overscroll-behavior:contain}
 .panes .right{border-top:0;border-left:1px solid var(--border)}
@@ -321,6 +331,7 @@ footer{padding:1.5rem clamp(1rem,3vw,2.5rem) 2.5rem;color:var(--muted-foreground
 .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.5fr) minmax(0,1.5fr) 11.5rem 10.5rem;align-items:start;gap:1rem}
 .has-need .task{grid-template-columns:minmax(12rem,1.1fr) 9.5rem minmax(0,1.4fr) minmax(0,1.4fr) 11.5rem minmax(0,1fr) 10.5rem}
 .task>.cell.pillcell{padding-top:.1rem}
+.appr .tip{left:auto;right:0}
 }
 @media print{
 :root,html[data-theme]{${LIGHT_TOKENS};--background:#fff}
@@ -423,6 +434,18 @@ function markIdFor(task: ReportTask, prefix: "mk" | "dmk" = "mk"): (n: number) =
   return (n) => (n === 0 ? base : `${base}-${n + 1}`);
 }
 
+const JUMP_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>';
+
+/** Icon-only jump link (to the highlighted request) with a CSS-only tooltip; no script. */
+function jumpIcon(mark: string, show: boolean): string {
+  if (!show) return "";
+  return (
+    `<span class="jt"><a class="jmp" href="#${mark}" aria-label="Jump to the report's highlighted request." aria-describedby="${mark}-jt">${JUMP_ICON}</a>` +
+    `<span class="tip" role="tooltip" id="${mark}-jt">Jump to the report&#39;s highlighted request.</span></span>`
+  );
+}
+
 function renderModal(task: ReportTask, email: ReportEmail, doneFrag: string | null, open: boolean): string {
   const id = modalId(task);
   const back = closeHref(task);
@@ -432,9 +455,8 @@ function renderModal(task: ReportTask, email: ReportEmail, doneFrag: string | nu
   return (
     `<div class="modal${open ? " is-open" : ""}" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-t">` +
     `<a class="backdrop" href="${back}" tabindex="-1" aria-hidden="true"></a>` +
-    `<div class="sheet"><div class="head"><div><h2 id="${id}-t">${escapeHtml(email.subject)}</h2>` +
+    `<div class="sheet"><div class="head"><div><div class="jrow">${jumpIcon(markId(0), ranges.length > 0)}<h2 id="${id}-t">${escapeHtml(email.subject)}</h2></div>` +
     `<p class="meta">${escapeHtml(email.sender)}${date ? ` &middot; ${escapeHtml(date)}` : ""}</p>` +
-    (ranges.length > 0 ? `<a class="jump" href="#${markId(0)}">Jump to your request</a>` : "") +
     (doneFrag !== null ? ` <a class="jump" href="${escapeHtml(doneHref(task, 0, doneFrag))}">See what was done</a>` : "") +
     ` ${linkToThis(askHref(task))}` +
     `</div><a class="close" href="${back}">Close</a></div>` +
@@ -459,12 +481,12 @@ function whenCell(at: string | null | undefined, on: string | null): string {
   return escapeHtml(formatPrettyWhen(at, on)) || "&mdash;";
 }
 
-/** Requested / Task created / Completed as a list-row column. */
+/** Requested / Created / Completed as a list-row column. */
 function datesDl(task: ReportTask): string {
   return (
     `<dl class="dates">` +
     `<div><dt>Requested</dt><dd>${whenCell(task.requestedAt, task.requestedOn)}</dd></div>` +
-    `<div><dt>Task created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
+    `<div><dt>Created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
     `<div><dt>Completed</dt><dd>${whenCell(task.completedAt, task.completedOn)}</dd></div></dl>`
   );
 }
@@ -475,7 +497,7 @@ function datesRow(task: ReportTask): string {
   return (
     `<dl class="dates hrow">` +
     `<div><dt>Requested</dt><dd>${whenCell(task.requestedAt, task.requestedOn)}</dd></div>` +
-    `<div><dt>Task created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
+    `<div><dt>Created</dt><dd>${whenCell(task.createdAt, task.createdOn)}</dd></div>` +
     `<div><dt>Completed</dt><dd>${done ? `<span class="pill s-done">${escapeHtml(done)}</span>` : "&mdash;"}</dd></div></dl>`
   );
 }
@@ -572,16 +594,19 @@ function idBadge(task: ReportTask, fallback: string): string {
 }
 
 /**
- * Task id for the done modal header, left of the title. No script is allowed (CSP
+ * Task id for the done modal header: only a "#" shows, left of the title; the full Forge id is in a
+ * CSS-only tooltip (hover / focus-within). No script is allowed (CSP
  * script-src 'none'), so a one-click clipboard copy is impossible: the id is
  * user-select:all, so one click selects all of it and Cmd/Ctrl-C copies it.
  */
-function idCopy(task: ReportTask, fallback: string): string {
-  const short = shortTaskId(task.id);
-  const label = short ? `#${short}` : fallback;
-  return label
-    ? `<span class="idb idc" tabindex="0" title="Copy ID">${escapeHtml(label)}</span><span class="sr">Click the ID to select it, then copy it.</span>`
-    : "";
+function idCopy(task: ReportTask, _fallback: string): string {
+  const full = typeof task.id === "string" ? task.id.trim() : "";
+  if (!full) return "";
+  const tid = `tip-id-${anchorId(task.anchor)}`;
+  return (
+    `<span class="idw ctl"><span class="idb idc" tabindex="0" aria-label="Task ID" aria-describedby="${tid}">#</span>` +
+    `<span class="tip idtip" role="tooltip" id="${tid}">${escapeHtml(full)}</span></span>`
+  );
 }
 
 const FORGE_ICON =
