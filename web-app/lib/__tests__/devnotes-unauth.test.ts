@@ -12,6 +12,7 @@ import {
   isHumanActor,
   isTaskWriteBlocked,
   reconcileMetaOnUpdate,
+  resolveCreateAssignee,
   stampUnauthenticated,
   UnauthenticatedCompletionBlockedError,
 } from "../devnotes-unauth";
@@ -336,4 +337,31 @@ test("adapter.updateTask fails closed when the meta lookup errors or finds no ro
     (e: unknown) => isCompletionBlockedError(e),
   );
   assert.equal(noRowClient.writes.length, 0);
+});
+
+test("assignee: unauthenticated report stays unassigned; normal task keeps its default", () => {
+  const defaultAssignee = "prime-agent";
+  // unauthenticated, nothing requested -> null (no default)
+  assert.equal(resolveCreateAssignee({ requested: undefined, unauthenticated: true, defaultAssignee }), null);
+  // unauthenticated, explicit null -> null
+  assert.equal(resolveCreateAssignee({ requested: null, unauthenticated: true, defaultAssignee }), null);
+  // unauthenticated, caller tries to assign someone -> still null
+  assert.equal(resolveCreateAssignee({ requested: "user-9", unauthenticated: true, defaultAssignee }), null);
+  // normal task: default unchanged, explicit value and explicit null honored
+  assert.equal(resolveCreateAssignee({ requested: undefined, unauthenticated: false, defaultAssignee }), "prime-agent");
+  assert.equal(resolveCreateAssignee({ requested: "user-9", unauthenticated: false, defaultAssignee }), "user-9");
+  assert.equal(resolveCreateAssignee({ requested: null, unauthenticated: false, defaultAssignee }), null);
+});
+
+test("adapter.createTask keeps assigned_to null for an unauthenticated report", async () => {
+  const sb = fakeSupabase({ meta: null });
+  await new TestAdapter(sb, "pat-owner").createTask(
+    {
+      name: "n",
+      devnotes_meta: tok({ creator_name: "anon" }),
+      assigned_to: resolveCreateAssignee({ requested: undefined, unauthenticated: true, defaultAssignee: "prime-agent" }),
+    },
+    { unauthenticated: true },
+  );
+  assert.equal(sb.inserts[0].assigned_to, null);
 });

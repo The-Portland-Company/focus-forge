@@ -202,3 +202,19 @@ export async function isTaskWriteBlocked(
     return true;
   }
 }
+
+/**
+ * Assignee for a task created through POST /api/mobile/tasks. Unauthenticated
+ * reports are never assigned (no default, and a caller-supplied assignee is
+ * ignored) so no real person is auto-assigned or notified. Everything else
+ * keeps the existing rule: an explicit value (including null) wins, otherwise
+ * the default agent user.
+ */
+export function resolveCreateAssignee(input: {
+  requested: string | null | undefined;
+  unauthenticated: boolean;
+  defaultAssignee: string;
+}): string | null {
+  if (input.unauthenticated) return null;
+  return input.requested !== undefined ? input.requested : input.defaultAssignee;
+}

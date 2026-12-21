@@ -24,7 +24,10 @@ import {
   decodeDevnotesMeta,
   normalizeTaskContentFields,
 } from "@/lib/devnotes-meta";
-import { deriveUnauthenticated } from "@/lib/devnotes-unauth";
+import {
+  deriveUnauthenticated,
+  resolveCreateAssignee,
+} from "@/lib/devnotes-unauth";
 import { parseDevnotesMetaObject } from "@/lib/devnotes-unauth-shared";
 import { normalizeRichText } from "@/lib/rich-text-sanitize";
 import { PRIME_AGENT_USER_ID } from "@/lib/agents/prime-agent";
@@ -265,10 +268,12 @@ export async function POST(request: NextRequest) {
         : {}),
       // Tasks created programmatically default to the Prime Agent agent user unless
       // the caller explicitly assigns them to someone else.
-      assigned_to:
-        payload.assigned_to !== undefined
-          ? payload.assigned_to
-          : PRIME_AGENT_USER_ID,
+      // Unauthenticated DevNote reports are never auto-assigned.
+      assigned_to: resolveCreateAssignee({
+        requested: payload.assigned_to as string | null | undefined,
+        unauthenticated: unauthenticatedReport,
+        defaultAssignee: PRIME_AGENT_USER_ID,
+      }),
       created_at: payload.created_at || now,
       updated_at: now,
       completed: payload.completed ?? false,
