@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { buildFromAddress } from "./email-from";
 import {
   InviteEmail,
   NotificationEmail,
@@ -53,7 +54,7 @@ export async function sendEmailMessage({
   headers,
 }: SendEmailMessageParams) {
   const { data, error } = await getResend().emails.send({
-    from: `${FROM_NAME} <${FROM_EMAIL}>`,
+    from: buildFromAddress(FROM_EMAIL, FROM_NAME),
     to: Array.isArray(to) ? to : [to],
     ...(cc ? { cc: Array.isArray(cc) ? cc : [cc] } : {}),
     ...(headers ? { headers } : {}),
